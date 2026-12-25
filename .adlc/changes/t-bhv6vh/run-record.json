@@ -254,6 +254,22 @@
   },
   "run": "T-01MAP24JN0DKZM9N2SY8BHV6VH",
   "runFiles": {
+    "premortem.json": {
+      "items": [
+        {
+          "kind": "ambiguity",
+          "text": "The main fast-forward behavior does not say what to do when the local main checkout has diverged from origin's default branch, or when that branch cannot be resolved. The listed fallback cases cover fetch failure, dirty state and another checked-out branch, but these cases could lead to different choices about whether to start the request."
+        },
+        {
+          "kind": "failure-cause",
+          "text": "The spec requires offering only installed harnesses, but does not define how installation is detected for OpenChamber or OpenCode. The test plan covers a fake Claude executable and unavailable OpenCode for chat/actions, but not harness availability or request selection for those two."
+        },
+        {
+          "kind": "failure-cause",
+          "text": "The chat requirement promises a one-line summary of edits and tests for both OpenCode and Claude Code, but the successful summary test described is only for a Claude transcript; the OpenCode case tests an unavailable server. OpenCode chat could therefore omit or misrepresent the promised summary without a specified check."
+        }
+      ]
+    },
     "questions.json": [
       {
         "id": "D2",
