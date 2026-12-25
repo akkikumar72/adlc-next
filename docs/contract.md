@@ -33060,7 +33060,7 @@ policies (§7.5). Eval runs use the built-in session title rule, whatever the pe
 | `questions.level` | `default`, `close-calls`, `every-choice` | `default` |
 | `questions.agentAnswers` | boolean | `true` |
 | `notify.waiting` | boolean | `false` |
-| `humanGates.level` | `off`, `strict`, `standard`, `autonomous` | `off` |
+| `humanGates.level` | `strict`, `standard`, `autonomous` | `standard` |
 
 - `pullRequest.draft`: `true` makes the `pull-request` step name `gh pr create --draft`. For a draft that team review
   or the early draft before review opened (§6), `false` names `gh pr ready`, and `true` leaves it a draft. The check
@@ -33110,7 +33110,7 @@ policies (§7.5). Eval runs use the built-in session title rule, whatever the pe
   without the owner's confirmation. `false` asks the owner to confirm it (§4, "Questions the agent asked"). The same
   value decides whether `start` records agreed decisions (§7.2, "Agreed decisions").
 - `notify.waiting`: turns on notifications, below.
-- `humanGates.level`: the level that a standing grant carries (§12, "Run grants"). On its own, it loosens no gate.
+- `humanGates.level`: the level that a standing grant carries (§12, "Run grants"), `standard` by default. On its own, it loosens no gate.
 
 A text value is one line of at most 200 characters, with no control characters. For the other text rules, an empty
 value clears the rule.
@@ -34020,8 +34020,9 @@ Derive the state of a row in this order:
 4. A run that waits for `agent` or `ci` becomes `stalled` after 30 minutes without an event. It becomes `abandoned`
    after 7 days without an event.
 5. Otherwise, a run is `working` before 5 minutes without an event. It is `idle` from 5 minutes without an event.
-
-Not built yet: states that come from server data.
+6. A run that shows activity outside its log is `working` instead of `idle` or `stalled`. Activity is a `done` check
+   that still runs (its `runningCheck`), or a busy session: the open session or a watched session, as the harness
+   reports it. A `done` check writes no log entry until it ends, so a long check would otherwise look quiet.
 
 A new event clears `stalled`. An answer clears `waiting`.
 

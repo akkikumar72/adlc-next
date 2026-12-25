@@ -497,10 +497,7 @@ fn approval_settings_read_repository_team_but_only_personal_express() {
     assert_eq!(reply["settings"][3]["source"], "repository");
     assert_eq!(reply["settings"][4]["current"], false);
     assert_eq!(reply["settings"][4]["source"], "default");
-    for (key, label) in [
-        ("planReview.team", "Keep local"),
-        ("approval.express", "Express"),
-    ] {
+    for (key, label) in [("planReview.team", "Off"), ("approval.express", "Express")] {
         let (code, reply) = command(&repo, &["settings", "set", key, label]);
         assert_eq!(code, 0, "{reply}");
         let (_, reply) = command(&repo, &["settings", "set", key, "sometimes"]);
@@ -607,7 +604,7 @@ fn check_approval_policy_lock(key: &str, value: bool, honoured: bool) {
             .all(|entry| entry.get("note").is_none())
     );
     let (off_label, on_label) = if key == "planReview.team" {
-        ("Keep local", "Draft PR")
+        ("Off", "Draft PR")
     } else {
         ("Off", "Express")
     };
@@ -703,7 +700,7 @@ fn team_policy_lock_notes_conflict_and_allows_correction() {
     );
     assert!(!Settings::read(&personal).unwrap().plan_review_team);
     assert_approval_questions(&reply, key, &["Draft PR"]);
-    assert_conflicting_question(&reply, key, "Keep local");
+    assert_conflicting_question(&reply, key, "Off");
 
     let (code, reply) = command(&repo, &["settings", "set", key, "Draft PR"]);
     assert_eq!(code, 0, "{reply}");
@@ -1743,6 +1740,8 @@ fn settings_carry_their_view_group_search_words_and_examples() {
         ("ticket", "pullRequest.issueComment"),
         ("render", "pullRequest.artifacts"),
         ("render", "planReview.diagram"),
+        ("map", "pullRequest.artifacts"),
+        ("map", "planReview.diagram"),
     ] {
         assert!(
             setting(&reply, key)["tags"]

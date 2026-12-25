@@ -7,6 +7,7 @@
     snap: null,
     view: localStorage.getItem('adlc-view') === 'board' ? 'board' : 'list',
     detail: localStorage.getItem('adlc-detail') === '1',
+    runDetails: false,
     nav: 'all',
     repo: null,
     q: '',
@@ -24,6 +25,7 @@
     settingsRepo: null,
     settingsData: null,
     settingsError: null,
+    settingsLoading: false,
     repoSettings: new Map(),
     sopen: new Set(),
     sdraft: new Map(),
@@ -53,6 +55,14 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // Play the entry animation of a region that the owner just opened. The class lives only in
+  // the page, never in the drawn HTML, so a later redraw does not play it again.
+  const animateIn = (el) => {
+    if (!el) return;
+    el.classList.remove('enter');
+    void el.offsetWidth;
+    el.classList.add('enter');
+  };
   // Replace a region's HTML without stealing focus or typed text from a field inside it.
   const setHTML = (el, html) => {
     if (!el) return;
@@ -92,6 +102,34 @@
     if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m ago`;
     return `${Math.floor(s / 86400)}d ago`;
   };
+  // A message time: "39m ago", and the local clock time on hover. An older day adds its date.
+  const localTime = (at) => {
+    const d = new Date(at);
+    const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const today = new Date();
+    return d.toDateString() === today.toDateString()
+      ? time
+      : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+  };
+  const when = (at) => (at
+    ? `<span class="ago" title="${esc(new Date(at).toLocaleString())}"><span class="rel">${esc(ago(at))}</span><span class="abs">${esc(localTime(at))}</span></span>`
+    : '');
+  // A folder for the eye: the home folder as ~, and a long hash folder name as ….
+  const shortPath = (path) => {
+    const text = String(path || '').replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
+    return text.split('/').map((part) => (/^[0-9a-f]{24,}$/i.test(part) ? '…' : part)).join('/');
+  };
+  // A request that is only an http(s) URL opens in a new tab; any other value stays plain text.
+  const requestHtml = (request) => {
+    const text = String(request ?? '').trim();
+    try {
+      const url = new URL(text);
+      if (url.protocol === 'http:' || url.protocol === 'https:') {
+        return `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+      }
+    } catch (_) { /* render the request as plain text */ }
+    return esc(request);
+  };
   const I = {
     plus: '<path d="M8 3v10M3 8h10"/>',
     search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
@@ -115,6 +153,8 @@
     history: '<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5M8 5v3l2 1.5"/>',
     board: '<rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/><rect x="9" y="9" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/>',
     back: '<path d="M10 3 5 8l5 5"/>',
+    info: '<circle cx="8" cy="8" r="5.5"/><path d="M8 7.2v3.6M8 5.2h.01"/>',
+    clip: '<rect x="4" y="3" width="8" height="11" rx="1.5"/><path d="M6.2 3V2.2h3.6V3M6.5 7h3M6.5 9.5h3"/>',
     send: '<path d="M3 8h10M9 4l4 4-4 4"/>',
     chevron: '<path d="m4 6 4 4 4-4"/>',
     gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/>',
@@ -169,11 +209,12 @@
   const runs = () => (S.snap && S.snap.runs) || [];
   const recent = () => (S.snap && S.snap.recent) || [];
   const byId = (id) => runs().find((r) => r.run === id) || recent().find((r) => r.run === id);
-  const matches = (run) => {
-    if (S.nav !== 'all' && groupOf(run).id !== S.nav) return false;
+  const matches = (run) => S.nav === 'all' || groupOf(run).id === S.nav ? matchesAnyGroup(run) : false;
+  // The repository and search filters, whatever the chosen section.
+  const matchesAnyGroup = (run) => {
     if (S.repo && run.commonDir !== S.repo) return false;
     if (S.q) {
-      const hay = `${run.repo} ${run.branch || ''} ${run.request} ${run.title || ''} #${run.n}`.toLowerCase();
+      const hay = `${run.run} ${run.repo} ${run.branch || ''} ${run.request} ${run.title || ''} ${run.phaseName || ''} ${run.label || ''} #${run.n}`.toLowerCase();
       if (!hay.includes(S.q.toLowerCase())) return false;
     }
     return true;
@@ -240,18 +281,18 @@
       S.page = 'settings';
       S.settingsTab = parts[1] === 'repository' ? 'repo' : 'you';
       S.wantSettingsRepo = parts[1] === 'repository' && parts[2] ? decodeURIComponent(parts[2]) : null;
-      S.sq = params.get('q') || '';
       S.schanged = params.get('changed') === '1';
     } else {
       S.page = 'runs';
     }
+    S.sq = params.get('q') || '';
+    S.q = S.sq;
     const view = params.get('view');
     S.nav = VIEWS.includes(view) ? view : 'all';
     // The name resolves to a folder once the snapshot names the repositories.
     S.wantRepo = params.get('repo') || null;
     S.repo = S.snap ? repoFromKey(S.wantRepo) : null;
     if (S.snap) S.wantRepo = null;
-    S.q = params.get('q') || '';
     S.wantRun = params.get('run') || null;
   }
   readUrl();
@@ -370,6 +411,7 @@
     if (!S.cur || !ids.has(S.cur)) S.cur = (visible()[0] || runs()[0] || {}).run || null;
     if (S.drawer && !ids.has(S.drawer)) closeDrawer();
     draw();
+    if (S.page === 'runs' && S.q && !S.settingsData && !S.settingsLoading && !S.settingsError) loadSettings(false);
     if (S.wantRun) {
       const id = S.wantRun;
       S.wantRun = null;
@@ -425,10 +467,9 @@
     drawChats(id);
     if (thread) thread.scrollTop = thread.scrollHeight - before;
   }
+  // Only the open conversation panel shows a chat, so only it keeps polling.
   setInterval(() => {
-    const wanted = new Set(S.exp);
-    if (S.drawer) wanted.add(S.drawer);
-    for (const id of wanted) loadChat(id);
+    if (S.drawer) loadChat(S.drawer);
   }, 4000);
 
   // ---------- Markdown: escape first, then a fixed subset ----------
@@ -524,8 +565,10 @@
       <div id="sheet-root"></div>`;
     $('#q').value = S.q;
     $('#q').addEventListener('input', (e) => {
-      if (S.page === 'settings') S.sq = e.target.value; else S.q = e.target.value;
+      S.q = e.target.value;
+      S.sq = e.target.value;
       writeUrl(false);
+      if (S.page === 'runs' && S.q && !S.settingsData && !S.settingsLoading && !S.settingsError) loadSettings(false);
       drawView();
       drawSide();
     });
@@ -654,10 +697,14 @@
     const del = list.filter((r) => r.canDelete).length;
     const exp = list.filter((r) => r.canExport).length;
     const label = (text) => (opts.icons ? '' : text);
+    // Stop and Resume share one place: a run that can resume shows Resume, any other shows Stop.
+    const stopOrResume = resume && !stop
+      ? `<button class="pill sm" data-act="resume" title="Resume (r)">${ic('play')}${label('Resume')}</button>`
+      : `<button class="pill sm" data-act="stop" ${stop ? '' : 'disabled'} title="Stop (x)">${ic('stop')}${label('Stop')}${n(stop)}</button>`;
     return [
-      `<button class="pill sm" data-act="message" ${msg ? '' : 'disabled'} title="Message (m)">${ic('msg')}${label('Message')}${n(msg)}</button>`,
-      `<button class="pill sm" data-act="stop" ${stop ? '' : 'disabled'} title="Stop (x)">${ic('stop')}${label('Stop')}${n(stop)}</button>`,
-      `<button class="pill sm" data-act="resume" ${resume ? '' : 'disabled'} title="Resume (r)">${ic('play')}${label('Resume')}</button>`,
+      // The conversation panel has its own message field, so it leaves the button out.
+      opts.noMessage ? '' : `<button class="pill sm" data-act="message" ${msg ? '' : 'disabled'} title="Message (m)">${label('Message')}${n(msg)}</button>`,
+      stopOrResume,
       `<button class="pill sm" data-act="export" ${exp ? '' : 'disabled'} title="Export JSON (s)">${ic('down')}${label('Export')}${n(exp)}</button>`,
       `<button class="pill sm${opts.dark ? '' : ' neg'}" data-act="delete" ${del ? '' : 'disabled'} title="Delete (d)">${ic('trash')}${label('Delete')}${n(del)}</button>`,
     ].join('');
@@ -696,6 +743,7 @@
       html += listView(list);
       html += '<div class="kh">Keys: <span class="kbd">j</span> <span class="kbd">k</span> move · <span class="kbd">Enter</span> expand · <span class="kbd">o</span> conversation · <span class="kbd">space</span> select · <span class="kbd">m</span> message · <span class="kbd">x</span> stop · <span class="kbd">r</span> resume · <span class="kbd">d</span> delete · <span class="kbd">s</span> export · <span class="kbd">n</span> new · <span class="kbd">/</span> search</div>';
     }
+    if (S.q) html += settingResults();
     if (html === S.lastView) return;
     // A redraw keeps where the owner scrolled: the board sideways, and each column.
     const shown = el.querySelector('.board');
@@ -753,7 +801,7 @@
     const last = chat.messages.slice(-6);
     if (!last.length) return '<span class="muted">No messages yet.</span>';
     return `<div class="pv">${last.map((m) => `
-      <div class="pm"><span class="who ${m.speaker}">${m.speaker === 'you' ? 'You' : 'Agent'}<span class="when">${esc(ago(m.at))}</span></span>
+      <div class="pm"><span class="who ${m.speaker}">${m.speaker === 'you' ? 'You' : 'Agent'}<span class="when">${when(m.at)}</span></span>
         <div><div class="md${S.unclamped.has(m.id) ? '' : ' clamp'}" data-clamp="${esc(m.id)}">${markdown(m.text) || (m.summary ? '' : '<span class="muted">Working…</span>')}</div>
         <button class="more" data-more ${S.unclamped.has(m.id) ? '' : 'hidden'}>${S.unclamped.has(m.id) ? 'Show less' : 'Show more'}</button>
         ${m.summary ? `<div class="did${/failed/.test(m.summary) ? ' bad' : ''}">${esc(m.summary)}</div>` : ''}</div></div>`).join('')}</div>`;
@@ -763,22 +811,26 @@
     let html = '';
     if (run.openchamber) html += `<a class="pill sm" href="${esc(run.openchamber)}">${ic('open')}OpenChamber</a>`;
     if (run.opencodeApp) html += `<a class="pill sm" href="${esc(run.opencodeApp)}">${ic('open')}OpenCode</a>`;
-    if (run.openWith) html += `<button class="pill sm out" data-act="open" data-run="${esc(run.run)}" title="Open a terminal window that runs ${run.openWith === 'Claude' ? 'claude --resume' : 'opencode --session'} in the run's folder">${ic('term')}${run.opencodeApp || run.openchamber ? 'Terminal' : esc(run.openWith)}</button>`;
+    // With OpenChamber, the session opens there; the terminal button is only for the other cases.
+    if (run.openWith && !run.openchamber) html += `<button class="pill sm out" data-act="open" data-run="${esc(run.run)}" title="Open a terminal window that runs ${run.openWith === 'Claude' ? 'claude --resume' : 'opencode --session'} in the run's folder">${ic('term')}${esc(run.openWith)}</button>`;
     return html;
   }
 
   function details(run) {
+    return `${detailList(run)}
+    <div class="acts"><button class="pill sm pri" data-act="conversation" data-run="${esc(run.run)}">${ic('chat')}Open conversation</button>${openButtons(run)}${actionButtons([run])}</div>`;
+  }
+  // The facts of a run: the expanded list row and the conversation panel both show them.
+  function detailList(run) {
     const asks = (run.questions || []).map((q) => `<div>${esc(q.text)}</div>`).join('');
     return `<dl class="dl">
-      <dt>Request</dt><dd>${esc(run.request)}</dd>
+      <dt>Request</dt><dd>${requestHtml(run.request)}</dd>
       <dt>Status</dt><dd>${esc(statusText(run))}</dd>
       ${asks ? `<dt>Asks</dt><dd>${asks}</dd>` : ''}
-      <dt>Chat</dt><dd class="chat-preview" data-chat="${esc(run.run)}">${previewMessages(run)}</dd>
-      <dt>Session</dt><dd>${run.session && run.session.open ? `<code>${esc(run.session.open)}</code> · ${run.harness === 'claude-code' ? 'Claude Code' : 'OpenCode'}` : '<span class="muted">none</span>'}</dd>
+      <dt>Session</dt><dd>${run.session && run.session.open ? `<code>${esc(run.session.open)}</code>` : '<span class="muted">none</span>'}</dd>
       ${run.branch ? `<dt>Branch</dt><dd>${run.branchUrl ? `<a href="${esc(run.branchUrl)}" target="_blank" rel="noopener noreferrer">${esc(run.branch)}</a>` : esc(run.branch)}</dd>` : ''}
-      ${run.folder ? `<dt>Folder</dt><dd><code>${esc(run.folder)}</code></dd>` : ''}
-    </dl>
-    <div class="acts"><button class="pill sm pri" data-act="conversation" data-run="${esc(run.run)}">${ic('chat')}Open conversation</button>${openButtons(run)}${actionButtons([run])}</div>`;
+      ${run.folder ? `<dt>Folder</dt><dd><button class="copypath" data-copy="${esc(run.folder)}" title="${esc(run.folder)} · Click to copy"><code>${esc(shortPath(run.folder))}</code><span class="copy-note" role="status" aria-live="polite">${ic('clip')}</span></button></dd>` : ''}
+    </dl>`;
   }
 
   function board(list) {
@@ -787,9 +839,19 @@
       .map((g) => ({ g, rows: list.filter((r) => groupOf(r).id === g.id) }));
     const cols = columns.filter((c) => c.rows.length)
       .map(({ g, rows }) => `<div class="col"><h3>${g.name}<span>${rows.length}</span></h3>${rows.map(card).join('')}</div>`).join('');
+    // A column hides when it is empty, or when the chosen section leaves it out. Its count
+    // ignores the section, so a column that the section hides shows its real runs and opens them.
     const hidden = columns.filter((c) => !c.rows.length);
+    const others = runs().filter(matchesAnyGroup);
+    const hcol = (g) => {
+      const count = others.filter((r) => groupOf(r).id === g.id).length;
+      const inner = `<span class="hico">${ic(g.icon)}</span><span class="hname">${g.name}</span><span class="hcount">${count}</span>`;
+      return count
+        ? `<a class="hcol go" data-nav="${g.id}" data-keeprepo="1" href="${esc(urlFor({ nav: g.id, repo: S.repo, q: S.q }))}">${inner}</a>`
+        : `<div class="hcol">${inner}</div>`;
+    };
     const hiddenPanel = hidden.length
-      ? `<aside class="hidden-cols"><details open><summary>Hidden columns</summary>${hidden.map(({ g }) => `<div class="hcol"><span class="hico">${ic(g.icon)}</span><span class="hname">${g.name}</span><span class="hcount">0</span></div>`).join('')}</details></aside>`
+      ? `<aside class="hidden-cols"><details open><summary>Hidden columns</summary>${hidden.map(({ g }) => hcol(g)).join('')}</details></aside>`
       : '';
     return `<div class="board-row"><div class="board">${cols}</div>${hiddenPanel}</div>`;
   }
@@ -844,6 +906,7 @@
   }
   function closeDrawer(fromUrl) {
     S.drawer = null;
+    S.runDetails = false;
     if (!fromUrl) writeUrl(true);
     const root = $('#drawer-root');
     if (root) root.innerHTML = '';
@@ -873,7 +936,7 @@
         ${narrow ? `<button class="ib ghost" data-act="sheet" aria-label="Actions">${ic('more')}</button>` : `<button class="ib" data-act="close-drawer" aria-label="Close">${ic('close')}</button>`}
       </div>
       <div class="models">${models(chat)}</div>
-      ${narrow ? '' : `<div class="acts">${openButtons(run)}${actionButtons([run])}</div>`}`);
+      <div class="acts"><span class="dpop"><button class="pill sm" data-act="run-details" aria-expanded="${S.runDetails}" aria-pressed="${S.runDetails}" title="The request, status, session, branch and folder">${ic('info')}Details</button>${S.runDetails ? `<div class="dcard" role="dialog" aria-label="Run details">${detailList(run)}</div>` : ''}</span>${narrow ? '' : `${openButtons(run)}${actionButtons([run], { noMessage: true })}`}</div>`);
     const composer = $('#composer');
     if (composer && composer.dataset.run !== run.run + String(run.canMessage)) {
       composer.dataset.run = run.run + String(run.canMessage);
@@ -907,11 +970,11 @@
     else if (!chat.messages.length) html += '<div class="muted">No messages yet.</div>';
     for (const m of chat.messages) {
       if (m.speaker === 'you') {
-        html += `<div class="m you"><div class="av you">You</div><div class="bub"><div class="meta">${esc(ago(m.at))}</div><div class="body md">${markdown(m.text)}</div></div></div>`;
+        html += `<div class="m you"><div class="av you">You</div><div class="bub"><div class="meta">${when(m.at)}</div><div class="body md">${markdown(m.text)}</div></div></div>`;
       } else {
         const thinking = (m.thinking || []).filter((t) => t.text && t.text.trim()).map((t) => `<div class="think"><small>${t.ms != null ? `Thought for ${Math.max(1, Math.round(t.ms / 1000))}s` : 'Thinking'}</small>${esc(t.text)}</div>`).join('');
         html += `<div class="m agent"><div class="av agent">AI</div><div class="bub">
-          <div class="meta"><span class="role">${esc(cap(m.agent || 'Agent'))}</span>${m.model ? `<span class="model">${esc(m.model)}</span>` : ''}<span>· ${esc(ago(m.at))}</span></div>
+          <div class="meta"><span class="role">${esc(cap(m.agent || 'Agent'))}</span>${m.model ? `<span class="model">${esc(m.model)}</span>` : ''}<span>· ${when(m.at)}</span></div>
           ${thinking}
           ${m.text && m.text.trim() ? `<div class="body md">${markdown(m.text)}</div>` : ''}
           ${m.summary ? `<div class="did${/failed/.test(m.summary) ? ' bad' : ''}" title="${esc((m.tools || []).map((t) => `${t.name} ${t.detail}`).join('\n'))}">${esc(m.summary)}</div>` : ''}
@@ -935,8 +998,7 @@
       ${run.openchamber ? `<a class="act" href="${esc(run.openchamber)}">${ic('open')}Open in OpenChamber</a>` : ''}
       ${run.opencodeApp ? `<a class="act" href="${esc(run.opencodeApp)}">${ic('open')}Open in OpenCode</a>` : ''}
       ${act('message', 'msg', 'Message', run.canMessage)}
-      ${act('stop', 'stop', 'Stop', run.canStop)}
-      ${act('resume', 'play', 'Resume', run.canResume)}
+      ${run.canResume && !run.canStop ? act('resume', 'play', 'Resume', true) : act('stop', 'stop', 'Stop', run.canStop)}
       ${act('export', 'down', 'Export JSON', run.canExport)}
       ${act('delete', 'trash', 'Delete', run.canDelete, 'neg')}
     </div>`;
@@ -1286,6 +1348,8 @@
     return /[A-Za-z0-9]/.test(first) ? ['', title] : [first, title.slice(at + 1)];
   };
   async function loadSettings(fromElsewhere) {
+    if (S.settingsLoading) return;
+    S.settingsLoading = true;
     const before = S.settingsData;
     try {
       const data = await apiJson('/api/settings');
@@ -1293,10 +1357,12 @@
       else if (data && data.refusal) S.settingsError = `${data.refusal.message} ${data.refusal.next || ''}`.trim();
       else if (!S.settingsData) S.settingsError = 'Cannot load your settings.';
     } catch (_) {
+      S.settingsLoading = false;
       if (!S.settingsData) S.settingsError = 'Cannot load your settings. Check that adlc-next dashboard still runs.';
       drawView();
       return;
     }
+    S.settingsLoading = false;
     if (S.settingsTab === 'repo' && S.settingsRepo) loadRepoSettings(S.settingsRepo);
     // A change that came from outside the page, for a card that is open, gets a short note.
     if (fromElsewhere && before && S.page === 'settings') {
@@ -1339,10 +1405,28 @@
     if (x && box.value === x.current) return;
     saveSetting(key, box.value);
   }
-  function settingMatches(x, groupTitle) {
-    if (!S.sq) return true;
+  function settingMatches(x, groupTitle, query = S.sq) {
+    if (!query) return true;
     const hay = `${x.title} ${x.meaning} ${x.summary || ''} ${x.key} ${(x.tags || []).join(' ')} ${groupTitle}${x.experimental ? ' experimental beta' : ''}${x.phase ? ` ${x.phase.short} ${x.phase.label}` : ''}`.toLowerCase();
-    return S.sq.toLowerCase().split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
+    return query.toLowerCase().split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
+  }
+  const settingGroupTitle = (data, x) => {
+    const short = x.phase && x.phase.short;
+    const group = short && phaseGroupsFor(data).find((g) => g.match === short);
+    return (group && group.title) || (x.phase && x.phase.label) || '';
+  };
+  function matchingSettings(query) {
+    const data = S.settingsData;
+    if (!query || !data) return [];
+    return (data.settings || []).filter((x) => settingMatches(x, settingGroupTitle(data, x), query));
+  }
+  function settingResults() {
+    const matches = matchingSettings(S.q);
+    if (!matches.length) return '';
+    return `<div class="grp"><h2 class="group">Settings</h2><span class="sub">${matches.length}</span></div>` + matches.map((x) => {
+      const [emoji, title] = splitTitle(x.title);
+      return `<button class="qrow srow" data-gosettings="${esc(x.key)}"><span>${esc(emoji)}</span><span class="nm"><b>${esc(title)}</b><small>${esc(x.summary || x.meaning)}</small></span><span class="sub">${esc(x.phase ? x.phase.short : '')}</span></button>`;
+    }).join('');
   }
   // An experimental setting works, but its options and effect may change in a later version.
   const expBadge = (x) => (x.experimental ? ' <span class="badge b-exp" title="Experimental: it may change in a later version">Experimental</span>' : '');
@@ -1663,7 +1747,7 @@
   });
   document.addEventListener('click', (event) => {
     if (event.target.dataset && event.target.dataset.sdraft) rememberCaret(event);
-    const el = event.target.closest('[data-page],[data-stab],[data-sopen],[data-sset],[data-sreset],[data-sex],[data-sph],[data-ssave],[data-scancel],[data-sresetall],[data-sresetyes],[data-sresetno],[data-schanged]');
+    const el = event.target.closest('[data-page],[data-stab],[data-sopen],[data-sset],[data-sreset],[data-sex],[data-sph],[data-ssave],[data-scancel],[data-sresetall],[data-sresetyes],[data-sresetno],[data-schanged],[data-gosettings]');
     if (!el) return;
     if (el.dataset.page) {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
@@ -1676,9 +1760,15 @@
     // A mouse click leaves no focus ring on the button it pressed; the keyboard keeps focus.
     if (event.detail > 0 && el.matches('button')) el.blur();
     if (el.dataset.stab) { openSettings(S.settingsTab === 'repo' ? 'you' : 'repo'); return; }
+    if (el.dataset.gosettings) {
+      S.sopen.add(el.dataset.gosettings);
+      S.settingsTab = 'you';
+      openSettings('you');
+      return;
+    }
     if (el.dataset.sreset) { saveSetting(el.dataset.sreset, null); return; }
     if (el.dataset.schanged) { S.schanged = !S.schanged; writeUrl(false); drawView(); return; }
-    if (el.dataset.sresetall) { S.sconfirm = { scope: el.dataset.sresetall }; drawView(); return; }
+    if (el.dataset.sresetall) { S.sconfirm = { scope: el.dataset.sresetall }; drawView(); animateIn($('.sconfirm')); return; }
     if (el.dataset.sresetno) { S.sconfirm = null; drawView(); return; }
     if (el.dataset.sresetyes && S.sconfirm) {
       const scope = S.sconfirm.scope;
@@ -1729,14 +1819,57 @@
       const key = el.dataset.sopen;
       if (S.sopen.has(key)) S.sopen.delete(key); else S.sopen.add(key);
       drawView();
+      if (S.sopen.has(key)) animateIn(document.querySelector(`[data-sopen="${CSS.escape(key)}"]`)?.closest('.scard')?.querySelector('.sbody'));
     }
   }, true);
 
   // ---------- events ----------
+  // The run details card floats over the chat. A click outside it closes it; a click inside works.
+  document.addEventListener('click', (event) => {
+    if (!S.runDetails || event.target.closest('.dpop')) return;
+    S.runDetails = false;
+    drawDrawer();
+  }, true);
+  // A copy shows a check mark next to the path, or a warning mark when the browser refuses.
+  // The clipboard mark turns into a check after a copy, or a warning mark when the browser
+  // refuses, then turns back.
+  function showCopyNote(control, text, err) {
+    const note = control.querySelector('.copy-note');
+    if (!note) return;
+    note.innerHTML = err ? '<span aria-hidden="true">!</span>' : CHECK;
+    note.title = text;
+    note.setAttribute('aria-label', text);
+    note.classList.toggle('err', !!err);
+    note.classList.toggle('ok', !err);
+    clearTimeout(note.clearer);
+    note.clearer = setTimeout(() => {
+      note.innerHTML = ic('clip');
+      note.removeAttribute('title');
+      note.removeAttribute('aria-label');
+      note.classList.remove('ok', 'err');
+    }, 1800);
+  }
   document.addEventListener('click', (event) => {
     const t = event.target;
     if (t.closest('#theme')) {
       setTheme({ auto: 'light', light: 'dark', dark: 'auto' }[themeMode()]);
+      return;
+    }
+    const copy = t.closest('[data-copy]');
+    if (copy) {
+      event.stopPropagation();
+      const text = copy.dataset.copy;
+      const done = () => showCopyNote(copy, 'Copied the folder path.');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, () => showCopyNote(copy, 'Cannot copy here. Select the path in the tooltip instead.', true));
+      } else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        document.body.appendChild(area);
+        area.select();
+        try { document.execCommand('copy'); done(); } catch (_) { showCopyNote(copy, 'Cannot copy here.', true); }
+        area.remove();
+      }
       return;
     }
     const check = t.closest('[data-check]');
@@ -1758,7 +1891,7 @@
     const el = t.closest('[data-act],[data-nav],[data-repo],[data-viewmode],[data-row],[data-card]');
     if (!el) return;
     if ((el.dataset.nav || el.dataset.repo) && (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1)) return;
-    if (el.dataset.nav) { event.preventDefault(); S.page = 'runs'; S.nav = el.dataset.nav; S.repo = null; writeUrl(true); draw(); return; }
+    if (el.dataset.nav) { event.preventDefault(); S.page = 'runs'; S.nav = el.dataset.nav; if (!el.dataset.keeprepo) S.repo = null; writeUrl(true); draw(); return; }
     if (el.dataset.repo) {
       event.preventDefault();
       if (S.page === 'settings') { S.page = 'runs'; S.repo = null; }
@@ -1783,6 +1916,7 @@
       else { S.exp.add(id); loadChat(id); }
       S.cur = id;
       drawView();
+      if (S.exp.has(id)) animateIn(document.getElementById(`det-${id}`));
       fixClamps($('#view'));
       return;
     }
@@ -1802,6 +1936,11 @@
         localStorage.setItem('adlc-detail', S.detail ? '1' : '0');
         $('#drawer')?.classList.toggle('hide-detail', !S.detail);
         drawDrawer();
+        break;
+      case 'run-details':
+        S.runDetails = !S.runDetails;
+        drawDrawer();
+        if (S.runDetails) animateIn($('.dpop .dcard'));
         break;
       case 'older-chat': loadOlder(S.drawer); break;
       case 'send': sendFromComposer(); break;
@@ -1832,11 +1971,12 @@
     if (event.key === 'Escape') {
       if ($('#sheet-root').innerHTML) { closeSheet(); return; }
       if (S.bar) { setBar(null); say(null); return; }
+      if (S.runDetails) { S.runDetails = false; drawDrawer(); return; }
       if (S.sconfirm) { S.sconfirm = null; drawView(); return; }
       if (S.drawer) { closeDrawer(); return; }
       if (t.matches('input,textarea,select')) { t.blur(); return; }
       if (S.sel.size) { S.sel.clear(); drawView(); return; }
-      if (S.q) { S.q = ''; $('#q').value = ''; writeUrl(false); drawView(); }
+      if (S.q || S.sq) { S.q = ''; S.sq = ''; $('#q').value = ''; writeUrl(false); drawView(); }
       return;
     }
     if (t.id && t.id.startsWith('stext-') && event.key === 'Enter') { event.preventDefault(); saveText(t.id.slice(6)); return; }
@@ -1874,9 +2014,11 @@
     const fn = keys[event.key];
     if (!fn) return;
     event.preventDefault();
+    const expanded = new Set(S.exp);
     fn();
     if (!S.drawer) {
       drawView();
+      for (const id of S.exp) if (!expanded.has(id)) animateIn(document.getElementById(`det-${id}`));
       fixClamps($('#view'));
       document.querySelector('.tr.cur, .card.cur')?.scrollIntoView({ block: 'nearest' });
     }

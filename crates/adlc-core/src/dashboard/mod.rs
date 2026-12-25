@@ -71,6 +71,14 @@ pub enum State {
     Abandoned,
 }
 impl State {
+    /// The state of a run that shows activity outside its log: a running `done` check or a busy
+    /// session. An idle or stalled run is working then; any other state stays.
+    pub fn active(self) -> Self {
+        match self {
+            Self::Idle | Self::Stalled => Self::Working,
+            other => other,
+        }
+    }
     pub fn group(self) -> &'static str {
         match self {
             Self::Waiting => "waiting",
@@ -681,7 +689,14 @@ pub(crate) fn row(
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
     let facts = derive::LogFacts::from_entries(st, &entries);
-    let state = derive::classify(st, &facts, now)?;
+    let mut state = derive::classify(st, &facts, now)?;
+    // A `done` check writes no log entry until it ends, so a long check would look idle.
+    let running_check = (st.status == RunStatus::Open && crate::done_running::lock_busy(dir))
+        .then(|| crate::done_running::running_check(dir, now))
+        .flatten();
+    if running_check.is_some() {
+        state = state.active();
+    }
     let steps = state::step_ids(dir).unwrap_or_default();
     let index = if state == State::Done {
         steps.len().checked_sub(1)
@@ -759,6 +774,9 @@ pub(crate) fn row(
             remote = info.remote;
             session.gone = info.gone;
             session.busy = info.busy;
+            if info.busy == Some(true) {
+                state = state.active();
+            }
             session.title = info.summary.title;
             session.tokens = info.summary.tokens;
         }
@@ -823,9 +841,7 @@ pub(crate) fn row(
         plan_review: (!st.eval)
             .then(|| crate::team_review::stored(dir))
             .flatten(),
-        running_check: (st.status == RunStatus::Open && crate::done_running::lock_busy(dir))
-            .then(|| crate::done_running::running_check(dir, now))
-            .flatten(),
+        running_check,
         mutant_leftover: crate::mutant_leftover::status_in(worktrees, st, dir),
         harness: Some(if claude {
             crate::claude_code::HARNESS

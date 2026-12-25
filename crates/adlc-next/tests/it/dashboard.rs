@@ -2286,19 +2286,20 @@ mod opencode_data {
 
     #[test]
     fn a_busy_builder_or_planner_makes_an_idle_run_session_busy() {
-        // (open session, builder, expected busy of the row)
-        for (own, builder, expected) in [
-            (Some("idle"), Some("busy"), Some(true)),
-            (Some("busy"), Some("idle"), Some(true)),
-            (Some("idle"), Some("idle"), Some(false)),
-            (None, Some("retry"), Some(true)),
-            (None, Some("idle"), Some(false)),
-            (Some("idle"), None, Some(false)),
-            (None, None, None),
+        // (open session, builder, expected busy of the row, expected state after a quiet log)
+        for (own, builder, expected, state) in [
+            (Some("idle"), Some("busy"), Some(true), State::Working),
+            (Some("busy"), Some("idle"), Some(true), State::Working),
+            (Some("idle"), Some("idle"), Some(false), State::Idle),
+            (None, Some("retry"), Some(true), State::Working),
+            (None, Some("idle"), Some(false), State::Idle),
+            (Some("idle"), None, Some(false), State::Idle),
+            (None, None, None, State::Idle),
         ] {
             let (path, common, mut st) = fixture("dashboard-opencode-children");
             st.builder = Some("builder1".into());
-            save(&common, &st, NOW - 60_000);
+            // The log has been quiet past the idle time, as during a long `done` check.
+            save(&common, &st, NOW - dashboard::IDLE_AFTER - 60_000);
             let mut snap = snapshot(&path, false);
             assert_eq!(snap.runs[0].session.watch, ["builder1"]);
             let mut statuses = serde_json::Map::new();
@@ -2323,6 +2324,8 @@ mod opencode_data {
             let infos = opencode::load_watching_at(&file, &ids, &watched).unwrap();
             opencode::apply(&mut snap.runs, &infos);
             assert_eq!(snap.runs[0].session.busy, expected, "{own:?} {builder:?}");
+            assert_eq!(snap.runs[0].state, state, "{own:?} {builder:?}");
+            assert_eq!(snap.runs[0].group, state.group(), "{own:?} {builder:?}");
             // The watched session costs no request of its own.
             assert_eq!(heads.lock().unwrap().len(), 3);
         }

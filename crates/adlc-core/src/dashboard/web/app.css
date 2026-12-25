@@ -493,3 +493,62 @@ button:focus:not(:focus-visible) { outline: none; }
 /* Placeholder pills carry a faint tint, so they read apart from preset pills. */
 .sph button { background: color-mix(in srgb, var(--sunken) 90%, var(--sec)); }
 .sph button:hover { background: var(--hover); }
+
+/* A settings match shown in the run search. */
+.srow { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.srow > span:first-child { text-align: center; }
+
+/* A message time shows "39m ago", and the local clock time while the pointer is on it. */
+/* Both texts share one grid cell, so the box keeps the width of the longer one and never shifts. */
+.ago .rel, .ago .abs { grid-area: 1 / 1; }
+.ago .abs { visibility: hidden; }
+.ago:hover .rel { visibility: hidden; }
+.ago:hover .abs { visibility: visible; }
+/* A wider, invisible hover area, so the time switches before the pointer covers it. */
+.ago { display: inline-grid; padding: 14px 24px; margin: -14px -24px; }
+
+/* A folder path that copies the full path on click. */
+.copypath { border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; border-radius: 6px; }
+.copypath:hover code { text-decoration: underline; text-underline-offset: 3px; }
+.copy-note { display: inline-flex; align-items: center; vertical-align: middle; margin-left: 8px; color: var(--weaker); font-size: 12px; font-weight: 700; }
+.copy-note svg { width: 14px; height: 14px; }
+.copypath:hover .copy-note { color: var(--fg); }
+.copy-note.ok, .copypath:hover .copy-note.ok { color: var(--m-done); }
+.copy-note.err, .copypath:hover .copy-note.err { color: var(--neg); }
+
+/* The Details toggle and the facts card of the conversation panel. */
+.pill[aria-pressed="true"] { background: var(--ib); color: var(--sec); }
+/* The card hangs from the header's bottom line, as wide as the chat, over the messages. */
+.dh { position: relative; }
+.dpop { display: inline-flex; }
+.dpop .dcard { position: absolute; top: calc(100% + 1px); left: 0; right: 0; z-index: 40; max-height: 50vh; overflow: auto; background: var(--sunken); padding: 14px 18px; border-radius: 0 0 16px 16px; box-shadow: 0 14px 28px rgba(0, 0, 0, .22); }
+
+/* Motion: short entry animations for what the owner opens, and soft state changes. Only when
+   the system allows motion. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes slide-down { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  @keyframes slide-up { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+  @keyframes slide-left { from { opacity: .4; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+  .dpop .dcard.enter,
+  .scard .sbody.enter,
+  .det.enter,
+  .sconfirm.enter,
+  #bar > .bar,
+  #dbar > .bar { animation: slide-down .18s ease-out; }
+  .drawer { animation: slide-left .2s cubic-bezier(.2, .8, .2, 1); }
+  .scrim, .sheet-scrim { animation: fade-in .18s ease-out; }
+  .sheet { animation: slide-up .2s cubic-bezier(.2, .8, .2, 1); }
+  .copy-note.ok svg, .copy-note.err > span { animation: pop .16s ease-out; }
+  .pill, .ib, .tile, .seg button, .nav, .sph button, .sex button, .ghostbtn { transition: background-color .12s, color .12s, box-shadow .12s, opacity .12s; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* A hidden column with runs opens its section. */
+.hidden-cols a.hcol, .hidden-cols a.hcol:hover, .hidden-cols a.hcol * { color: inherit; text-decoration: none; }
+.hcol.go { cursor: pointer; }
+.hcol.go:hover { background: var(--hover); }
+.hidden-cols a.hcol .hcount { color: var(--weaker); }

@@ -97,6 +97,11 @@ pub fn apply(rows: &mut [Row], infos: &BTreeMap<String, Info>) {
             }
         }
         row.session.busy = busy.or(row.session.busy);
+        // A busy session works, even when its run log has been quiet for a while.
+        if row.session.busy == Some(true) {
+            row.state = row.state.active();
+            row.group = row.state.group();
+        }
     }
 }
 

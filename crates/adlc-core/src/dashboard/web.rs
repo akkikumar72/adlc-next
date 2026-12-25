@@ -485,17 +485,6 @@ fn openchamber_installed() -> bool {
                 .is_some_and(|home| home.join("Applications/OpenChamber.app").exists()))
 }
 
-/// The task name of an ADLC session title, without the state and phase that come first, such as
-/// `Export rows` of `⏳ #242 · P4 Build · Waiting for your answer · Export rows`.
-fn title_name(title: &str) -> String {
-    title
-        .rsplit(" · ")
-        .next()
-        .unwrap_or(title)
-        .trim()
-        .to_owned()
-}
-
 /// The desktop apps that can open a session from a link.
 #[derive(Clone, Copy)]
 struct Apps {
@@ -517,7 +506,7 @@ fn run_json(
         .title
         .clone()
         .or_else(|| titles.get(&row.session.open).cloned())
-        .map(|title| title_name(&super::chat::clean(&title)))
+        .map(|title| super::chat::clean(&title).trim().to_owned())
         .filter(|title| !title.is_empty());
     let phase_name = row
         .step

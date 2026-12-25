@@ -528,7 +528,7 @@ fn definitions() -> Vec<Definition> {
             options: vec![
                 option(
                     json!(false),
-                    "Keep local",
+                    "Off",
                     "Review and approve the plan yourself in chat.",
                 ),
                 option(
@@ -627,7 +627,7 @@ fn definitions() -> Vec<Definition> {
         },
         Definition {
             key: "pullRequest.artifacts",
-            title: "📦 Publish a code tour",
+            title: "🗺️ Publish a code tour",
             meaning: "How often should a run publish the run report and the architecture tour on the pull request's Artifacts tab? Unset, the repository's setting applies, then complex with a GitHub origin or off without one.",
             default: json!("off"),
             options: vec![
@@ -795,13 +795,8 @@ fn definitions() -> Vec<Definition> {
             key: "humanGates.level",
             title: "🛂 Standing grant level",
             meaning: "Which gate level should your standing grants carry? Without a standing grant, this opens no gate.",
-            default: json!("off"),
+            default: json!("standard"),
             options: vec![
-                option(
-                    json!("off"),
-                    "○○○ Off",
-                    "Standing grants carry no level of their own. The repository level applies.",
-                ),
                 option(
                     json!("strict"),
                     "●○○ Strict",
@@ -908,6 +903,7 @@ fn presentation(
                 "report",
                 "tour",
                 "diagram",
+                "map",
                 "visual",
                 "picture",
                 "plan",
@@ -919,6 +915,7 @@ fn presentation(
             "planning",
             &[
                 "diagram",
+                "map",
                 "plan",
                 "picture",
                 "visual",
@@ -1118,7 +1115,7 @@ fn summary(key: &str) -> &'static str {
         }
         "task.nameRule" => "OpenChamber worktree tasks get the same name as the session title.",
         "humanGates.level" => {
-            "A standing grant lets runs pass the approval gates that it names without you, until it expires. It adds no level of its own: the repository's gate level and limits decide."
+            "A standing grant lets runs pass the low-risk gates that it names without you, until it expires."
         }
         _ => "",
     }
@@ -1401,7 +1398,7 @@ fn invalid(path: &Path, key: &str) -> Refusal {
         "settings-invalid",
         format!("Cannot read settings at {} ({key}).", path.display()),
         format!(
-            "Fix {} as a JSON object; use booleans for pullRequest.hold, pullRequest.draft, pullRequest.issueComment, planReview.team, approval.express and notify.waiting, reuse, new, ask or off for worktree.mode, off, complex, most or every for pullRequest.artifacts and planReview.diagram, update or keep for pullRequest.description, off, 5m, 10m, 30m or 1h for owner.away, high, medium or low for review.autofix, off or on for mutation.mode, default, close-calls or every-choice for questions.level, and off, strict, standard or autonomous for humanGates.level. Rules take one line of at most 200 characters with no control characters; the session title rule accepts only {{ticket-id}}, {{phase}}, {{wait}}, {{pr}}, {{label}}, {{request}}, {{repo}} and {{run}} placeholders. Check {key}, then retry.",
+            "Fix {} as a JSON object; use booleans for pullRequest.hold, pullRequest.draft, pullRequest.issueComment, planReview.team, approval.express and notify.waiting, reuse, new, ask or off for worktree.mode, off, complex, most or every for pullRequest.artifacts and planReview.diagram, update or keep for pullRequest.description, off, 5m, 10m, 30m or 1h for owner.away, high, medium or low for review.autofix, off or on for mutation.mode, default, close-calls or every-choice for questions.level, and strict, standard or autonomous for humanGates.level. Rules take one line of at most 200 characters with no control characters; the session title rule accepts only {{ticket-id}}, {{phase}}, {{wait}}, {{pr}}, {{label}}, {{request}}, {{repo}} and {{run}} placeholders. Check {key}, then retry.",
             path.display()
         ),
     )
