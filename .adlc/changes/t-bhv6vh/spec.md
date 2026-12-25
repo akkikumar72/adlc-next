@@ -104,6 +104,23 @@ None.
   - Page files load from the local server with the page policy.
 - `crates/adlc-next/tests/it/dashboard.rs`, module `opencode_data`, rows of `openchamber_sessions_and_message_pages`: `metadata.openchamber` marks the session; a message page returns the reply; a silent server gives no page.
 - `crates/adlc-next/tests/it/dashboard.rs`, rows of `personal_list_skips_temporary_folders`: a temporary-folder entry of the personal list is skipped, another list keeps it, and the current repository shows.
+- Unchanged: these files name `no-open` only as part of other words, such as a pull request state:
+  - `crates/adlc-gate/tests/it/config_only.rs`
+  - `crates/adlc-gate/tests/it/retroactive.rs`
+  - `crates/adlc-next/tests/cli/doctor.rs`
+  - `crates/adlc-next/tests/it/approval_signing.rs`
+  - `crates/adlc-next/tests/it/planning.rs`
+  - `crates/adlc-next/tests/it/remote_run.rs`
+- Unchanged: the render cells only become visible to the web view; their output does not change:
+  - `crates/adlc-gate/tests/it/gate_practices.rs`
+  - `crates/adlc-next/tests/it/dashboard_live.rs`
+  - `crates/adlc-next/tests/it/dashboard_render.rs`
+  - `crates/adlc-packs/tests/it/reconcile_vectors.rs`
+- Unchanged: the plan adds `update_main_branch` and changes no existing worktree behavior:
+  - `crates/adlc-next/tests/cli/cli.rs`
+  - `crates/adlc-next/tests/it/legacy_relation_budget.rs`
+  - `crates/adlc-next/tests/it/merged_branch.rs`
+  - `crates/adlc-next/tests/it/worktree.rs`
 
 ### Checks
 
