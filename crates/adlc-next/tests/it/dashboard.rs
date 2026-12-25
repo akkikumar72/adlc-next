@@ -2356,6 +2356,206 @@ mod opencode_data {
         assert_eq!(opencode::load_info_at(&file, &[]), Some(Default::default()));
         assert_eq!(heads.lock().unwrap().len(), 1);
     }
+
+    #[test]
+    fn openchamber_sessions_and_message_pages() {
+        use adlc_core::dashboard::web_chat;
+        const FIRST: &str = "/api/session/s1/message?limit=20&order=desc";
+        const NEXT: &str = "/api/session/s1/message?limit=20&order=desc&cursor=c%202";
+        let page = json!({"data": [
+            {"id":"m2","type":"assistant","time":{"created":2000,"completed":3000},
+             "content":[{"type":"text","text":"Done."}]},
+            {"id":"m1","type":"user","time":{"created":1000},"text":"Fix it"},
+        ], "cursor": {"next": "c 2"}});
+        let last = json!({"data": [], "cursor": {"next": null}});
+        let big = |bytes: usize| {
+            reply(
+                "200 OK",
+                &json!({"data":[{"id":"m1","type":"user","time":{"created":1},"text":"x".repeat(bytes)}]}),
+            )
+        };
+        let (port, heads) = fake(move |path| {
+            Some(match path {
+                "/api/info" => reply("200 OK", &json!({"version":"2.0.0","pid":pid()})),
+                // OpenChamber keeps its notes in an object under the session's metadata.
+                "/api/session/s1" => reply(
+                    "200 OK",
+                    &json!({"data":{"id":"s1","title":"T","metadata":{"openchamber":{"v":1}}}}),
+                ),
+                "/api/session/s2" => reply("200 OK", &json!({"data":{"id":"s2","title":"U"}})),
+                "/api/session/s3" => reply(
+                    "200 OK",
+                    &json!({"data":{"id":"s3","metadata":{"openchamber":true}}}),
+                ),
+                "/api/session/s4" => reply(
+                    "200 OK",
+                    &json!({"data":{"id":"s4","metadata":{"other":{"v":1}}}}),
+                ),
+                FIRST => reply("200 OK", &page),
+                NEXT => reply("200 OK", &last),
+                "/api/session/slow/message?limit=20&order=desc" => {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    reply("200 OK", &page)
+                }
+                // A reply over 1 MiB, and one over 32 MiB.
+                "/api/session/big/message?limit=20&order=desc" => big(2 * 1024 * 1024),
+                "/api/session/huge/message?limit=20&order=desc" => big(33 * 1024 * 1024),
+                "/api/session/quiet/message?limit=20&order=desc" => return None,
+                _ => reply("404 Not Found", &json!({"_tag":"NotFound"})),
+            })
+        });
+        let dir = support::scratch_repo("dashboard-opencode-openchamber");
+        let file = register(&dir, port, pid(), None);
+
+        // Only an object under `metadata.openchamber` marks a session that OpenChamber used.
+        let ids: Vec<String> = ["s1", "s2", "s3", "s4"].map(str::to_owned).to_vec();
+        let infos = opencode::load_info_at(&file, &ids).unwrap();
+        let marked: Vec<Option<bool>> = ids.iter().map(|id| infos[id].openchamber).collect();
+        assert_eq!(marked, [Some(true), None, None, None]);
+        assert_eq!(infos["s1"].title.as_deref(), Some("T"));
+
+        // A message page comes newest first, with the cursor of the older page.
+        let mut server = opencode::Server::discover_at(&file).unwrap();
+        server.patient();
+        let value = server.messages_page("s1", 20, None).unwrap();
+        let chat = web_chat::from_opencode(&value).unwrap();
+        let texts: Vec<&str> = chat.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["Fix it", "Done."]);
+        assert_eq!(chat.older.as_deref(), Some("c 2"));
+        let value = server.messages_page("s1", 20, Some("c 2")).unwrap();
+        let chat = web_chat::from_opencode(&value).unwrap();
+        assert!(chat.messages.is_empty());
+        assert_eq!(chat.older, None);
+        // An id that is not plain is never sent.
+        assert!(server.messages_page("s1/../x", 20, None).is_none());
+        assert!(server.messages_page("", 20, None).is_none());
+        assert!(
+            !heads
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|head| head.contains("/../x")),
+            "{:?}",
+            heads.lock().unwrap()
+        );
+
+        // A page that the owner reads waits longer than the run list does: a reply after 1.5 s
+        // and one over 1 MiB come only to the patient reader.
+        for session in ["slow", "big"] {
+            let mut server = opencode::Server::discover_at(&file).unwrap();
+            assert!(
+                server.messages_page(session, 20, None).is_none(),
+                "{session}: the list reader gave up"
+            );
+            server.patient();
+            assert!(
+                server.messages_page(session, 20, None).is_some(),
+                "{session}: the patient reader got no page"
+            );
+        }
+        // A reply over 32 MiB, and a server that stays silent, give no page.
+        for session in ["huge", "quiet"] {
+            let mut server = opencode::Server::discover_at(&file).unwrap();
+            server.patient();
+            assert!(
+                server.messages_page(session, 20, None).is_none(),
+                "{session}"
+            );
+        }
+    }
+}
+
+#[test]
+fn personal_list_skips_temporary_folders() {
+    let temporary = std::env::temp_dir().join("synthetic-eval/.git");
+    let home = Path::new("/synthetic/home/work/repo/.git");
+    assert!(repos::temporary(&temporary));
+    assert!(!repos::temporary(home));
+    // A list that is not the personal one keeps every repository.
+    let other = Path::new("/synthetic/other/repos.json");
+    assert!(repos::kept(&temporary, other));
+    assert!(repos::kept(home, other));
+
+    // The child process has a temporary folder of its own, which holds both repositories, and a
+    // personal state folder that holds the list.
+    let scratch = adlc_conformance::target_scratch!("dashboard-temporary-folders");
+    let top = adlc_conformance::test_paths::plain_canonical(&scratch);
+    let repository = |name: &str| {
+        let path = top.join(name);
+        std::fs::create_dir(&path).unwrap();
+        support::init_repo(&path);
+        let common =
+            adlc_conformance::test_paths::plain_canonical(git::discover(&path).unwrap().common_dir);
+        (path, common)
+    };
+    let (here, here_common) = repository("here");
+    let (_, other_common) = repository("other");
+    let (third, third_common) = repository("third");
+    let personal = top.join("state/adlc/repos.json");
+    let shared = top.join("shared/repos.json");
+    for list in [&personal, &shared] {
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(list, json!({"repos": [other_common]}).to_string()).unwrap();
+    }
+    let child = |dir: &Path, list: Option<&Path>, args: &[&str]| {
+        let mut command = support::command();
+        command
+            .current_dir(dir)
+            .args(args)
+            .env("ADLC_NEXT_STEP_TABLE", "stubs")
+            .env("HOME", &top)
+            .env("USERPROFILE", &top)
+            .env("XDG_STATE_HOME", top.join("state"))
+            .env("LOCALAPPDATA", top.join("state"))
+            .env("TMPDIR", &top)
+            .env("TMP", &top)
+            .env("TEMP", &top);
+        match list {
+            Some(list) => command.env("ADLC_NEXT_REPOS", list),
+            None => command.env_remove("ADLC_NEXT_REPOS"),
+        };
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        out
+    };
+    let shown = |list: Option<&Path>| -> Vec<PathBuf> {
+        let out = child(&here, list, &["dashboard", "--json"]);
+        let view: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let mut shown: Vec<PathBuf> = view["repos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|repo| PathBuf::from(repo["commonDir"].as_str().unwrap()))
+            .collect();
+        shown.sort();
+        shown
+    };
+    let sorted = |mut paths: Vec<PathBuf>| {
+        paths.sort();
+        paths
+    };
+
+    // The personal list skips the repository in a temporary folder. The current repository
+    // shows anyway. Another list shows both.
+    assert_eq!(shown(None), std::slice::from_ref(&here_common));
+    assert_eq!(
+        shown(Some(&shared)),
+        sorted(vec![here_common.clone(), other_common.clone()])
+    );
+
+    // A start in a temporary folder is not registered in the personal list, and it is in
+    // another list.
+    child(&here, None, &["start", "Synthetic request"]);
+    assert_eq!(repos::read(&personal).unwrap(), vec![other_common.clone()]);
+    child(&third, Some(&shared), &["start", "Synthetic request"]);
+    assert_eq!(
+        repos::read(&shared).unwrap(),
+        sorted(vec![other_common, third_common])
+    );
+    // The run that the start made shows: the current repository always does.
+    let out = child(&here, None, &["dashboard", "--json"]);
+    let view: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(view["runs"].as_array().unwrap().len(), 1, "{view}");
 }
 
 #[test]
