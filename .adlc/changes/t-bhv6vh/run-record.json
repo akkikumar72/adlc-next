@@ -1,0 +1,500 @@
+{
+  "decisions": [
+    {
+      "answer": "yes",
+      "answeredAt": 1798184341165,
+      "id": "D1",
+      "kind": "core",
+      "source": "owner"
+    },
+    {
+      "answer": "As close to the terminal view's features as possible.",
+      "answeredAt": 1798184681255,
+      "askedAt": 1798184681130,
+      "id": "D4",
+      "kind": "planning",
+      "question": "How close should the web view stay to the terminal view's features?",
+      "source": "agent"
+    },
+    {
+      "answer": "`adlc-next dashboard` opens the web view; `--cli` keeps the terminal view; `--web` is an alias; flags `--port N`, `--no-open`.",
+      "answeredAt": 1798184681507,
+      "askedAt": 1798184681130,
+      "id": "D5",
+      "kind": "planning",
+      "question": "Which command opens the web view, and which flags does it take?",
+      "source": "agent"
+    },
+    {
+      "answer": "One plain HTML/JS/CSS page built into the binary, Rust standard-library HTTP server, server-sent events, no Node, no build step, no new dependency.",
+      "answeredAt": 1798184681779,
+      "askedAt": 1798184681130,
+      "id": "D6",
+      "kind": "planning",
+      "question": "Which technology should the web view use?",
+      "source": "agent"
+    },
+    {
+      "answer": "List by default, switchable to Board, remembered in the browser.",
+      "answeredAt": 1798184682029,
+      "askedAt": 1798184681130,
+      "id": "D7",
+      "kind": "planning",
+      "question": "Should the page show a list or a board?",
+      "source": "agent"
+    },
+    {
+      "answer": "Look close to Mentimeter's product look, with an Auto/Light/Dark theme switch.",
+      "answeredAt": 1798184682276,
+      "askedAt": 1798184681130,
+      "id": "D8",
+      "kind": "planning",
+      "question": "Which look should the page have?",
+      "source": "agent"
+    },
+    {
+      "answer": "Needs you yellow circle \"?\", Failed coral \"!\", Working spinner, Quiet dot, Stopped ring with square, Done green circle with check; dark mode uses brighter fills with dark symbols.",
+      "answeredAt": 1798184682544,
+      "askedAt": 1798184681130,
+      "id": "D9",
+      "kind": "planning",
+      "question": "Which markers should show each run state?",
+      "source": "agent"
+    },
+    {
+      "answer": "Marker + repo, title, status line with progress bar, `P4 • 46%` and time.",
+      "answeredAt": 1798184682802,
+      "askedAt": 1798184681130,
+      "id": "D10",
+      "kind": "planning",
+      "question": "What should each run card show?",
+      "source": "agent"
+    },
+    {
+      "answer": "Expanded row shows the last 6 messages in full with a fold; \"Open conversation\" side panel with the whole chat in pages of 20, safe Markdown subset, one-line \"Edited … · tests passed\" summary, message box at the bottom; no filter chips or ADLC step markers.",
+      "answeredAt": 1798184683065,
+      "askedAt": 1798184681130,
+      "id": "D11",
+      "kind": "planning",
+      "question": "How should the page show a run's chat?",
+      "source": "agent"
+    },
+    {
+      "answer": "One lightbulb icon toggles thinking, per-message model and the models row; off by default.",
+      "answeredAt": 1798184683340,
+      "askedAt": 1798184681130,
+      "id": "D12",
+      "kind": "planning",
+      "question": "How should the page show thinking and models?",
+      "source": "agent"
+    },
+    {
+      "answer": "Confirm in the page, the core resumes.",
+      "answeredAt": 1798184683597,
+      "askedAt": 1798184681130,
+      "id": "D13",
+      "kind": "planning",
+      "question": "How should a resume from the page work?",
+      "source": "agent"
+    },
+    {
+      "answer": "OpenChamber link (openchamber://session/<id>?host=local), OpenCode Desktop link (opencode://session/<id>), and a Terminal button that opens a terminal with the fixed open command.",
+      "answeredAt": 1798184683841,
+      "askedAt": 1798184681130,
+      "id": "D14",
+      "kind": "planning",
+      "question": "How should the page open a run's session?",
+      "source": "agent"
+    },
+    {
+      "answer": "Labels \"OpenChamber\", \"OpenCode\", \"Terminal\"; a session linked to OpenChamber (OpenCode session metadata.openchamber) shows OpenChamber only.",
+      "answeredAt": 1798184684081,
+      "askedAt": 1798184681130,
+      "id": "D15",
+      "kind": "planning",
+      "question": "Which labels should the open buttons have, and when does only one show?",
+      "source": "agent"
+    },
+    {
+      "answer": "`dashboard.logo` in the repository's `.adlc/config.json`: mentimeter (default), none, or a path to an image in the repo; bad file falls back with a warning.",
+      "answeredAt": 1798184684336,
+      "askedAt": 1798184681130,
+      "id": "D16",
+      "kind": "planning",
+      "question": "Which logo should the page show?",
+      "source": "agent"
+    },
+    {
+      "answer": "JSON only, downloaded by the browser.",
+      "answeredAt": 1798184684589,
+      "askedAt": 1798184681130,
+      "id": "D17",
+      "kind": "planning",
+      "question": "How should export work in the page?",
+      "source": "agent"
+    },
+    {
+      "answer": "\"2 need you · ADLC\" with a \"?\" or \"!\" icon.",
+      "answeredAt": 1798184684829,
+      "askedAt": 1798184681130,
+      "id": "D18",
+      "kind": "planning",
+      "question": "What should the browser tab show?",
+      "source": "agent"
+    },
+    {
+      "answer": "Responsive phone layout in the first version.",
+      "answeredAt": 1798184685070,
+      "askedAt": 1798184681130,
+      "id": "D19",
+      "kind": "planning",
+      "question": "Should the first version have a phone layout?",
+      "source": "agent"
+    },
+    {
+      "answer": "Loopback only; LAN and Tailscale come later.",
+      "answeredAt": 1798184685330,
+      "askedAt": 1798184681130,
+      "id": "D20",
+      "kind": "planning",
+      "question": "Who can reach the web view?",
+      "source": "agent"
+    },
+    {
+      "answer": "In-memory session token, one-time code in the link exchanged by the page, token in Authorization header, Host and Origin checks, no CORS, agents stay out; each link works once.",
+      "answeredAt": 1798184685601,
+      "askedAt": 1798184681130,
+      "id": "D21",
+      "kind": "planning",
+      "question": "How should the page sign in and stay safe?",
+      "source": "agent"
+    },
+    {
+      "answer": "\"All quiet\" plus the three newest older runs, New request and Show older runs. Repositories in temporary folders are left out of the personal repo list for registration and collection (terminal and web).",
+      "answeredAt": 1798184685864,
+      "askedAt": 1798184681130,
+      "id": "D22",
+      "kind": "planning",
+      "question": "What should the page show with no recent runs, and which repositories does the list skip?",
+      "source": "agent"
+    },
+    {
+      "answer": "?view=, ?repo=<name>, ?q=, ?run=; empty sections and repositories are disabled and their URLs go back to All runs.",
+      "answeredAt": 1798184686124,
+      "askedAt": 1798184681130,
+      "id": "D23",
+      "kind": "planning",
+      "question": "How should the page keep its state in the address?",
+      "source": "agent"
+    },
+    {
+      "answer": "Fixed /adlc-next prefix, multi-line with Shift+Enter, Enter sends, Start/Send disabled until text; deleting shows \"Deleted N runs.\" without numbers; results and confirmations show inside the conversation panel when open.",
+      "answeredAt": 1798184686362,
+      "askedAt": 1798184681130,
+      "id": "D24",
+      "kind": "planning",
+      "question": "How should the request field behave?",
+      "source": "agent"
+    },
+    {
+      "answer": "\"Start in\": OpenChamber (default), OpenCode, Claude Code; only harnesses installed at dashboard start are shown; New request is disabled when none is installed; choice persisted in the browser.",
+      "answeredAt": 1798184686619,
+      "askedAt": 1798184681130,
+      "id": "D25",
+      "kind": "planning",
+      "question": "Which harnesses can start a new request?",
+      "source": "agent"
+    },
+    {
+      "answer": "120 lines rotating two slots a day in a seeded shuffle per 60-day cycle, same in every tab.",
+      "answeredAt": 1798184686893,
+      "askedAt": 1798184681130,
+      "id": "D26",
+      "kind": "planning",
+      "question": "How should the request hints rotate?",
+      "source": "agent"
+    },
+    {
+      "answer": "Update the contract now",
+      "answeredAt": 1798184804785,
+      "askedAt": 1798184681130,
+      "id": "D2",
+      "kind": "planning",
+      "options": [
+        "Update the contract now",
+        "Leave it for later"
+      ],
+      "question": "The contract still says the bare `adlc-next dashboard` opens the terminal view, but the commits open the web view. Should this run update the contract?",
+      "source": "owner"
+    },
+    {
+      "answer": "Keep the fast-forward",
+      "answeredAt": 1798184805042,
+      "askedAt": 1798184681130,
+      "id": "D3",
+      "kind": "planning",
+      "options": [
+        "Keep the fast-forward",
+        "Remove it"
+      ],
+      "question": "Before a new request starts, the commits fast-forward a clean main checkout to origin's default branch. This also changes the terminal view. The chat did not name it. Keep it?",
+      "source": "owner"
+    },
+    {
+      "answer": "approve",
+      "answeredAt": 1798184986838,
+      "id": "approval-204a1a31208a",
+      "kind": "approval",
+      "source": "owner"
+    }
+  ],
+  "level": {
+    "final": "deep",
+    "start": "deep"
+  },
+  "run": "T-01MAP24JN0DKZM9N2SY8BHV6VH",
+  "runFiles": {
+    "questions.json": [
+      {
+        "id": "D2",
+        "options": [
+          {
+            "effect": "The contract's dashboard section gains the web view, its flags and its security rules in this pull request.",
+            "label": "Update the contract now"
+          },
+          {
+            "effect": "The contract and the code disagree until a later pull request. The plan lists it as a known gap.",
+            "label": "Leave it for later"
+          }
+        ],
+        "reason": "The repository asks that the contract match each change in the same pull request.",
+        "recommended": "Update the contract now",
+        "text": "The contract still says the bare `adlc-next dashboard` opens the terminal view, but the commits open the web view. Should this run update the contract?"
+      },
+      {
+        "id": "D3",
+        "options": [
+          {
+            "effect": "A new request starts from the latest main when main is clean and on the default branch. Otherwise main stays as it is.",
+            "label": "Keep the fast-forward"
+          },
+          {
+            "effect": "A new request starts in main as it is, as before these commits.",
+            "label": "Remove it"
+          }
+        ],
+        "reason": "The commits document it in the contract, and it changes main only when that is safe.",
+        "recommended": "Keep the fast-forward",
+        "text": "Before a new request starts, the commits fast-forward a clean main checkout to origin's default branch. This also changes the terminal view. The chat did not name it. Keep it?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "As close to the terminal view's features as possible.",
+        "id": "D4",
+        "options": [],
+        "reason": "The chat agreed this scope.",
+        "recommended": "As close to the terminal view's features as possible.",
+        "text": "How close should the web view stay to the terminal view's features?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "`adlc-next dashboard` opens the web view; `--cli` keeps the terminal view; `--web` is an alias; flags `--port N`, `--no-open`.",
+        "id": "D5",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "`adlc-next dashboard` opens the web view; `--cli` keeps the terminal view; `--web` is an alias; flags `--port N`, `--no-open`.",
+        "text": "Which command opens the web view, and which flags does it take?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "One plain HTML/JS/CSS page built into the binary, Rust standard-library HTTP server, server-sent events, no Node, no build step, no new dependency.",
+        "id": "D6",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "One plain HTML/JS/CSS page built into the binary, Rust standard-library HTTP server, server-sent events, no Node, no build step, no new dependency.",
+        "text": "Which technology should the web view use?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "List by default, switchable to Board, remembered in the browser.",
+        "id": "D7",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "List by default, switchable to Board, remembered in the browser.",
+        "text": "Should the page show a list or a board?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Look close to Mentimeter's product look, with an Auto/Light/Dark theme switch.",
+        "id": "D8",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Look close to Mentimeter's product look, with an Auto/Light/Dark theme switch.",
+        "text": "Which look should the page have?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Needs you yellow circle \"?\", Failed coral \"!\", Working spinner, Quiet dot, Stopped ring with square, Done green circle with check; dark mode uses brighter fills with dark symbols.",
+        "id": "D9",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Needs you yellow circle \"?\", Failed coral \"!\", Working spinner, Quiet dot, Stopped ring with square, Done green circle with check; dark mode uses brighter fills with dark symbols.",
+        "text": "Which markers should show each run state?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Marker + repo, title, status line with progress bar, `P4 • 46%` and time.",
+        "id": "D10",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Marker + repo, title, status line with progress bar, `P4 • 46%` and time.",
+        "text": "What should each run card show?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Expanded row shows the last 6 messages in full with a fold; \"Open conversation\" side panel with the whole chat in pages of 20, safe Markdown subset, one-line \"Edited … · tests passed\" summary, message box at the bottom; no filter chips or ADLC step markers.",
+        "id": "D11",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Expanded row shows the last 6 messages in full with a fold; \"Open conversation\" side panel with the whole chat in pages of 20, safe Markdown subset, one-line \"Edited … · tests passed\" summary, message box at the bottom; no filter chips or ADLC step markers.",
+        "text": "How should the page show a run's chat?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "One lightbulb icon toggles thinking, per-message model and the models row; off by default.",
+        "id": "D12",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "One lightbulb icon toggles thinking, per-message model and the models row; off by default.",
+        "text": "How should the page show thinking and models?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Confirm in the page, the core resumes.",
+        "id": "D13",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Confirm in the page, the core resumes.",
+        "text": "How should a resume from the page work?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "OpenChamber link (openchamber://session/<id>?host=local), OpenCode Desktop link (opencode://session/<id>), and a Terminal button that opens a terminal with the fixed open command.",
+        "id": "D14",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "OpenChamber link (openchamber://session/<id>?host=local), OpenCode Desktop link (opencode://session/<id>), and a Terminal button that opens a terminal with the fixed open command.",
+        "text": "How should the page open a run's session?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Labels \"OpenChamber\", \"OpenCode\", \"Terminal\"; a session linked to OpenChamber (OpenCode session metadata.openchamber) shows OpenChamber only.",
+        "id": "D15",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Labels \"OpenChamber\", \"OpenCode\", \"Terminal\"; a session linked to OpenChamber (OpenCode session metadata.openchamber) shows OpenChamber only.",
+        "text": "Which labels should the open buttons have, and when does only one show?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "`dashboard.logo` in the repository's `.adlc/config.json`: mentimeter (default), none, or a path to an image in the repo; bad file falls back with a warning.",
+        "id": "D16",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "`dashboard.logo` in the repository's `.adlc/config.json`: mentimeter (default), none, or a path to an image in the repo; bad file falls back with a warning.",
+        "text": "Which logo should the page show?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "JSON only, downloaded by the browser.",
+        "id": "D17",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "JSON only, downloaded by the browser.",
+        "text": "How should export work in the page?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "\"2 need you · ADLC\" with a \"?\" or \"!\" icon.",
+        "id": "D18",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "\"2 need you · ADLC\" with a \"?\" or \"!\" icon.",
+        "text": "What should the browser tab show?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Responsive phone layout in the first version.",
+        "id": "D19",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Responsive phone layout in the first version.",
+        "text": "Should the first version have a phone layout?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Loopback only; LAN and Tailscale come later.",
+        "id": "D20",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Loopback only; LAN and Tailscale come later.",
+        "text": "Who can reach the web view?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "In-memory session token, one-time code in the link exchanged by the page, token in Authorization header, Host and Origin checks, no CORS, agents stay out; each link works once.",
+        "id": "D21",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "In-memory session token, one-time code in the link exchanged by the page, token in Authorization header, Host and Origin checks, no CORS, agents stay out; each link works once.",
+        "text": "How should the page sign in and stay safe?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "\"All quiet\" plus the three newest older runs, New request and Show older runs. Repositories in temporary folders are left out of the personal repo list for registration and collection (terminal and web).",
+        "id": "D22",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "\"All quiet\" plus the three newest older runs, New request and Show older runs. Repositories in temporary folders are left out of the personal repo list for registration and collection (terminal and web).",
+        "text": "What should the page show with no recent runs, and which repositories does the list skip?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "?view=, ?repo=<name>, ?q=, ?run=; empty sections and repositories are disabled and their URLs go back to All runs.",
+        "id": "D23",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "?view=, ?repo=<name>, ?q=, ?run=; empty sections and repositories are disabled and their URLs go back to All runs.",
+        "text": "How should the page keep its state in the address?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "Fixed /adlc-next prefix, multi-line with Shift+Enter, Enter sends, Start/Send disabled until text; deleting shows \"Deleted N runs.\" without numbers; results and confirmations show inside the conversation panel when open.",
+        "id": "D24",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "Fixed /adlc-next prefix, multi-line with Shift+Enter, Enter sends, Start/Send disabled until text; deleting shows \"Deleted N runs.\" without numbers; results and confirmations show inside the conversation panel when open.",
+        "text": "How should the request field behave?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "\"Start in\": OpenChamber (default), OpenCode, Claude Code; only harnesses installed at dashboard start are shown; New request is disabled when none is installed; choice persisted in the browser.",
+        "id": "D25",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "\"Start in\": OpenChamber (default), OpenCode, Claude Code; only harnesses installed at dashboard start are shown; New request is disabled when none is installed; choice persisted in the browser.",
+        "text": "Which harnesses can start a new request?"
+      },
+      {
+        "askedByAgent": true,
+        "earlierAnswer": "120 lines rotating two slots a day in a seeded shuffle per 60-day cycle, same in every tab.",
+        "id": "D26",
+        "options": [],
+        "reason": "The commits build this.",
+        "recommended": "120 lines rotating two slots a day in a seeded shuffle per 60-day cycle, same in every tab.",
+        "text": "How should the request hints rotate?"
+      }
+    ]
+  },
+  "schema": "adlc.run-record/1"
+}
