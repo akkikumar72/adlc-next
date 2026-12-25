@@ -11,184 +11,184 @@
       "answer": "As close to the terminal view's features as possible.",
       "by": "agent",
       "id": "D4",
-      "question": "How close should the web view stay to the terminal view's features?",
       "noChange": true,
+      "question": "How close should the web view stay to the terminal view's features?",
       "specSection": null
     },
     {
       "answer": "`adlc-next dashboard` opens the web view; `--cli` keeps the terminal view; `--web` is an alias; flags `--port N`, `--no-open`.",
       "by": "agent",
       "id": "D5",
-      "question": "Which command opens the web view, and which flags does it take?",
       "noChange": true,
+      "question": "Which command opens the web view, and which flags does it take?",
       "specSection": null
     },
     {
       "answer": "One plain HTML/JS/CSS page built into the binary, Rust standard-library HTTP server, server-sent events, no Node, no build step, no new dependency.",
       "by": "agent",
       "id": "D6",
-      "question": "Which technology should the web view use?",
       "noChange": true,
+      "question": "Which technology should the web view use?",
       "specSection": null
     },
     {
       "answer": "List by default, switchable to Board, remembered in the browser.",
       "by": "agent",
       "id": "D7",
-      "question": "Should the page show a list or a board?",
       "noChange": true,
+      "question": "Should the page show a list or a board?",
       "specSection": null
     },
     {
       "answer": "Look close to Mentimeter's product look, with an Auto/Light/Dark theme switch.",
       "by": "agent",
       "id": "D8",
-      "question": "Which look should the page have?",
       "noChange": true,
+      "question": "Which look should the page have?",
       "specSection": null
     },
     {
       "answer": "Needs you yellow circle \"?\", Failed coral \"!\", Working spinner, Quiet dot, Stopped ring with square, Done green circle with check; dark mode uses brighter fills with dark symbols.",
       "by": "agent",
       "id": "D9",
-      "question": "Which markers should show each run state?",
       "noChange": true,
+      "question": "Which markers should show each run state?",
       "specSection": null
     },
     {
       "answer": "Marker + repo, title, status line with progress bar, `P4 • 46%` and time.",
       "by": "agent",
       "id": "D10",
-      "question": "What should each run card show?",
       "noChange": true,
+      "question": "What should each run card show?",
       "specSection": null
     },
     {
       "answer": "Expanded row shows the last 6 messages in full with a fold; \"Open conversation\" side panel with the whole chat in pages of 20, safe Markdown subset, one-line \"Edited … · tests passed\" summary, message box at the bottom; no filter chips or ADLC step markers.",
       "by": "agent",
       "id": "D11",
-      "question": "How should the page show a run's chat?",
       "noChange": true,
+      "question": "How should the page show a run's chat?",
       "specSection": null
     },
     {
       "answer": "One lightbulb icon toggles thinking, per-message model and the models row; off by default.",
       "by": "agent",
       "id": "D12",
-      "question": "How should the page show thinking and models?",
       "noChange": true,
+      "question": "How should the page show thinking and models?",
       "specSection": null
     },
     {
       "answer": "Confirm in the page, the core resumes.",
       "by": "agent",
       "id": "D13",
-      "question": "How should a resume from the page work?",
       "noChange": true,
+      "question": "How should a resume from the page work?",
       "specSection": null
     },
     {
       "answer": "OpenChamber link (openchamber://session/<id>?host=local), OpenCode Desktop link (opencode://session/<id>), and a Terminal button that opens a terminal with the fixed open command.",
       "by": "agent",
       "id": "D14",
-      "question": "How should the page open a run's session?",
       "noChange": true,
+      "question": "How should the page open a run's session?",
       "specSection": null
     },
     {
       "answer": "Labels \"OpenChamber\", \"OpenCode\", \"Terminal\"; a session linked to OpenChamber (OpenCode session metadata.openchamber) shows OpenChamber only.",
       "by": "agent",
       "id": "D15",
-      "question": "Which labels should the open buttons have, and when does only one show?",
       "noChange": true,
+      "question": "Which labels should the open buttons have, and when does only one show?",
       "specSection": null
     },
     {
       "answer": "`dashboard.logo` in the repository's `.adlc/config.json`: mentimeter (default), none, or a path to an image in the repo; bad file falls back with a warning.",
       "by": "agent",
       "id": "D16",
-      "question": "Which logo should the page show?",
       "noChange": true,
+      "question": "Which logo should the page show?",
       "specSection": null
     },
     {
       "answer": "JSON only, downloaded by the browser.",
       "by": "agent",
       "id": "D17",
-      "question": "How should export work in the page?",
       "noChange": true,
+      "question": "How should export work in the page?",
       "specSection": null
     },
     {
       "answer": "\"2 need you · ADLC\" with a \"?\" or \"!\" icon.",
       "by": "agent",
       "id": "D18",
-      "question": "What should the browser tab show?",
       "noChange": true,
+      "question": "What should the browser tab show?",
       "specSection": null
     },
     {
       "answer": "Responsive phone layout in the first version.",
       "by": "agent",
       "id": "D19",
-      "question": "Should the first version have a phone layout?",
       "noChange": true,
+      "question": "Should the first version have a phone layout?",
       "specSection": null
     },
     {
       "answer": "Loopback only; LAN and Tailscale come later.",
       "by": "agent",
       "id": "D20",
-      "question": "Who can reach the web view?",
       "noChange": true,
+      "question": "Who can reach the web view?",
       "specSection": null
     },
     {
       "answer": "In-memory session token, one-time code in the link exchanged by the page, token in Authorization header, Host and Origin checks, no CORS, agents stay out; each link works once.",
       "by": "agent",
       "id": "D21",
-      "question": "How should the page sign in and stay safe?",
       "noChange": true,
+      "question": "How should the page sign in and stay safe?",
       "specSection": null
     },
     {
       "answer": "\"All quiet\" plus the three newest older runs, New request and Show older runs. Repositories in temporary folders are left out of the personal repo list for registration and collection (terminal and web).",
       "by": "agent",
       "id": "D22",
-      "question": "What should the page show with no recent runs, and which repositories does the list skip?",
       "noChange": true,
+      "question": "What should the page show with no recent runs, and which repositories does the list skip?",
       "specSection": null
     },
     {
       "answer": "?view=, ?repo=<name>, ?q=, ?run=; empty sections and repositories are disabled and their URLs go back to All runs.",
       "by": "agent",
       "id": "D23",
-      "question": "How should the page keep its state in the address?",
       "noChange": true,
+      "question": "How should the page keep its state in the address?",
       "specSection": null
     },
     {
       "answer": "Fixed /adlc-next prefix, multi-line with Shift+Enter, Enter sends, Start/Send disabled until text; deleting shows \"Deleted N runs.\" without numbers; results and confirmations show inside the conversation panel when open.",
       "by": "agent",
       "id": "D24",
-      "question": "How should the request field behave?",
       "noChange": true,
+      "question": "How should the request field behave?",
       "specSection": null
     },
     {
       "answer": "\"Start in\": OpenChamber (default), OpenCode, Claude Code; only harnesses installed at dashboard start are shown; New request is disabled when none is installed; choice persisted in the browser.",
       "by": "agent",
       "id": "D25",
-      "question": "Which harnesses can start a new request?",
       "noChange": true,
+      "question": "Which harnesses can start a new request?",
       "specSection": null
     },
     {
       "answer": "120 lines rotating two slots a day in a seeded shuffle per 60-day cycle, same in every tab.",
       "by": "agent",
       "id": "D26",
-      "question": "How should the request hints rotate?",
       "noChange": true,
+      "question": "How should the request hints rotate?",
       "specSection": null
     },
     {
@@ -196,7 +196,8 @@
       "by": "owner",
       "id": "D2",
       "question": "The contract still says the bare `adlc-next dashboard` opens the terminal view, but the commits open the web view. Should this run update the contract?",
-      "specSection": "Quality repairs"
+      "noChange": true,
+      "specSection": null
     },
     {
       "answer": "Keep the fast-forward",

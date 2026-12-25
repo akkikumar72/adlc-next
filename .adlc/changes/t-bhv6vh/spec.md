@@ -10,7 +10,7 @@ People want a richer, friendlier view of their runs than the terminal gives. `ad
 2. The server listens on the loopback address only. It refuses a request with another host name, a `POST` from another origin, and an API call without the session token. Each link works once.
 3. The page gets a snapshot of the runs, with state, phase, progress, times and the actions that apply, and a new snapshot each time the runs change.
 4. Stop, delete, message, resume and open work from the page, as in the terminal view. A delete result names no run numbers. A resume from the page is logged with the source `dashboard`.
-5. The conversation panel shows the run's chat in pages of 20, from OpenCode or from a Claude Code transcript, with a one-line summary of edits and tests.
+5. The conversation side view shows the run's chat in pages of 20, from OpenCode or from a Claude Code transcript, with a one-line summary of edits and tests.
 6. The dashboard knows when OpenChamber has used a session, so the page links that session to OpenChamber. It waits longer for a page of chat than for the run list.
 7. `dashboard.logo` in `.adlc/config.json` picks the Mentimeter logo, no logo, or an image in the repository. A bad image shows the default logo and a warning.
 8. A new request starts only in an installed harness: OpenChamber, OpenCode or Claude Code. Before it starts, a clean main checkout on origin's default branch is fast-forwarded to origin. A dirty main, or main on another branch, stays as it is.
