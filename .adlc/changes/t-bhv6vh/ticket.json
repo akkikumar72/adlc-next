@@ -195,8 +195,8 @@
       "answer": "Update the contract now",
       "by": "owner",
       "id": "D2",
-      "question": "The contract still says the bare `adlc-next dashboard` opens the terminal view, but the commits open the web view. Should this run update the contract?",
       "noChange": true,
+      "question": "The contract still says the bare `adlc-next dashboard` opens the terminal view, but the commits open the web view. Should this run update the contract?",
       "specSection": null
     },
     {
