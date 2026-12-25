@@ -17,7 +17,7 @@
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #181310; --fg: #f3f0ec; --weak: #c9c2bc; --weaker: #b2aaa3;
     --sunken: #26211e; --sand: #302e2b; --border: #47413c; --hover: #1e1916; --checked: #202023;
     --primary: #f3f0ec; --onprimary: #101010; --brandweak: #20263a; --sec: #b9b6f2;
@@ -26,7 +26,20 @@
     --m-ask-g: #120d0a; --m-fail: #d86a69; --m-fail-g: #120d0a; --m-work: #b9b6f2;
     --m-idle: #b2aaa3; --m-stop: #c9c2bc; --m-done: #79b88d; --m-done-g: #120d0a;
     --neg: #d86a69; --scrim: rgba(0, 0, 0, .55);
+    color-scheme: dark;
   }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  --bg: #181310; --fg: #f3f0ec; --weak: #c9c2bc; --weaker: #b2aaa3;
+  --sunken: #26211e; --sand: #302e2b; --border: #47413c; --hover: #1e1916; --checked: #202023;
+  --primary: #f3f0ec; --onprimary: #101010; --brandweak: #20263a; --sec: #b9b6f2;
+  --nb: #322d2a; --nf: #f3f0ec; --ib: #242430; --if: #b9b6f2; --pb: #29402e; --pf: #abd4b9;
+  --ob: #423615; --of: #ffe194; --xb: #471f1d; --xf: #d78f8e; --code: #120d0a;
+  --m-ask-g: #120d0a; --m-fail: #d86a69; --m-fail-g: #120d0a; --m-work: #b9b6f2;
+  --m-idle: #b2aaa3; --m-stop: #c9c2bc; --m-done: #79b88d; --m-done-g: #120d0a;
+  --neg: #d86a69; --scrim: rgba(0, 0, 0, .55);
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -80,6 +93,9 @@ h2.group { font-size: 16px; font-weight: 600; margin: 0; }
 .ib { width: 36px; height: 36px; border-radius: 999px; border: 0; background: var(--sunken); color: var(--fg); display: inline-grid; place-items: center; cursor: pointer; flex: 0 0 auto; position: relative; }
 .ib.ghost { background: transparent; color: var(--weaker); }
 .ib.ghost:hover { background: var(--sunken); color: var(--fg); }
+.ib.theme { width: 28px; height: 28px; background: transparent; color: var(--weaker); }
+.ib.theme:hover { background: var(--sunken); color: var(--fg); }
+.ib.theme svg { width: 15px; height: 15px; }
 .ib[aria-pressed="true"] { background: var(--ib); color: var(--sec); }
 .ib svg { width: 17px; height: 17px; }
 .seg { display: inline-flex; background: var(--sunken); border-radius: 999px; padding: 3px; }

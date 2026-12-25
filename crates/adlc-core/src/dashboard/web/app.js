@@ -23,6 +23,20 @@
   };
 
   // ---------- small helpers ----------
+  const THEME_KEY = 'adlc-theme';
+  const THEMES = ['auto', 'light', 'dark'];
+  const themeMode = () => {
+    try {
+      const mode = localStorage.getItem(THEME_KEY);
+      return THEMES.includes(mode) ? mode : 'auto';
+    } catch (_) {
+      return 'auto';
+    }
+  };
+  const isDark = () => {
+    const mode = themeMode();
+    return mode === 'dark' || (mode === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  };
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -58,6 +72,9 @@
     back: '<path d="M10 3 5 8l5 5"/>',
     send: '<path d="M3 8h10M9 4l4 4-4 4"/>',
     chevron: '<path d="m4 6 4 4 4-4"/>',
+    sun: '<circle cx="8" cy="8" r="2.7"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>',
+    moon: '<path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5Z"/>',
+    auto: '<circle cx="8" cy="8" r="5"/><path d="M8 3a5 5 0 0 0 0 10Z" fill="currentColor" stroke="none"/>',
   };
   const ic = (name) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name]}</svg>`;
   const CHECK = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 6.2 2.3 2.3 4.7-4.8"/></svg>';
@@ -411,6 +428,7 @@
             <label class="search">${ic('search')}<input id="q" type="search" placeholder="Search runs, repositories and branches" autocomplete="off"></label>
             <span class="spacer"></span>
             <span class="conn" id="conn"></span>
+            <button class="ib ghost theme" id="theme" type="button"></button>
           </div>
           <div class="chips" id="chips"></div>
           <div id="warnings"></div>
@@ -435,7 +453,28 @@
     drawView();
     drawDrawer();
     drawTitle();
+    drawTheme();
     drawConn();
+  }
+
+  function drawTheme() {
+    const el = $('#theme');
+    if (!el) return;
+    const mode = themeMode();
+    const label = { auto: 'Auto', light: 'Light', dark: 'Dark' }[mode];
+    const next = { auto: 'light', light: 'dark', dark: 'auto' }[mode];
+    el.innerHTML = ic(mode === 'light' ? 'sun' : mode === 'dark' ? 'moon' : 'auto');
+    el.title = `Theme: ${label}. Switch to ${next}`;
+    el.setAttribute('aria-label', el.title);
+  }
+
+  function setTheme(mode) {
+    try {
+      localStorage.setItem(THEME_KEY, mode);
+    } catch (_) {}
+    document.documentElement.dataset.theme = mode;
+    drawTheme();
+    drawTitle();
   }
 
   function drawConn() {
@@ -953,7 +992,7 @@
     const asks = all.filter((r) => r.marker === 'ask').length;
     const fails = all.filter((r) => r.marker === 'fail').length;
     document.title = asks ? `${asks} need${asks === 1 ? 's' : ''} you · ADLC` : fails ? `${fails} failed · ADLC` : 'ADLC';
-    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    const dark = isDark();
     const [fill, glyph, char] = asks ? ['#FFD56A', dark ? '#120D0A' : '#101010', '?'] : fails ? [dark ? '#D86A69' : '#C74E4C', dark ? '#120D0A' : '#FFFFFF', '!'] : [null];
     const svg = fill
       ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="${fill}"/><text x="16" y="22.5" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="19" fill="${glyph}">${char}</text></svg>`
@@ -966,6 +1005,10 @@
   // ---------- events ----------
   document.addEventListener('click', (event) => {
     const t = event.target;
+    if (t.closest('#theme')) {
+      setTheme({ auto: 'light', light: 'dark', dark: 'auto' }[themeMode()]);
+      return;
+    }
     const check = t.closest('[data-check]');
     if (check) {
       event.stopPropagation();
@@ -1118,6 +1161,7 @@
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', drawTitle);
 
   // ---------- start ----------
+  document.documentElement.dataset.theme = themeMode();
   (async () => {
     if (!(await signIn())) return;
     try {
