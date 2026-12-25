@@ -351,9 +351,117 @@ pub fn order(prev: &[String], mut rows: Vec<Row>) -> Vec<Row> {
     result
 }
 
+/// How long the live view keeps a git answer about a repository whose files did not change.
+const GIT_KEPT: u64 = 30 * 1000;
+
+/// The size and change time of each file that git reads for an answer. `None` for a file that
+/// does not exist or cannot be read.
+type Stamp = Vec<(PathBuf, Option<(u64, Option<std::time::SystemTime>)>)>;
+
+#[derive(Debug)]
+struct KeptAnswer<T> {
+    stamp: Stamp,
+    at: u64,
+    answer: T,
+}
+
+type Kept<T> = std::sync::Mutex<BTreeMap<PathBuf, KeptAnswer<T>>>;
+
+/// The git answers that the live view keeps between its collections, for each shared git
+/// folder: the worktree list and the GitHub origin. An answer stays while the files that git
+/// reads for it keep their size and change time, and at most [`GIT_KEPT`], so a change that
+/// these files do not show, such as global git config, still shows. A snapshot asks git each
+/// time.
+#[derive(Debug, Default)]
+pub struct GitKept {
+    worktrees: Kept<Vec<(PathBuf, Option<String>)>>,
+    origins: Kept<Option<String>>,
+}
+
+impl GitKept {
+    fn worktrees(&self, common: &Path, now: u64) -> Vec<(PathBuf, Option<String>)> {
+        // The list comes from the shared HEAD and config, and from the HEAD and gitdir files
+        // of each linked worktree.
+        let mut files = vec![
+            common.join("HEAD"),
+            common.join("config"),
+            common.join("worktrees"),
+        ];
+        if let Ok(entries) = std::fs::read_dir(common.join("worktrees")) {
+            let mut linked: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            linked.sort();
+            for dir in linked {
+                files.push(dir.join("HEAD"));
+                files.push(dir.join("gitdir"));
+            }
+        }
+        kept_answer(&self.worktrees, common, now, files, || worktrees(common))
+    }
+
+    fn origin(&self, common: &Path, now: u64) -> Option<String> {
+        kept_answer(
+            &self.origins,
+            common,
+            now,
+            vec![common.join("config")],
+            || github_slug(common),
+        )
+    }
+}
+
+/// The answer of `ask` for `common`, kept in `kept` while `files` keep their size and change
+/// time, for at most [`GIT_KEPT`] from `now`.
+fn kept_answer<T: Clone>(
+    kept: &Kept<T>,
+    common: &Path,
+    now: u64,
+    files: Vec<PathBuf>,
+    ask: impl FnOnce() -> T,
+) -> T {
+    let stamp: Stamp = files
+        .into_iter()
+        .map(|path| {
+            let meta = std::fs::metadata(&path).ok();
+            (path, meta.map(|meta| (meta.len(), meta.modified().ok())))
+        })
+        .collect();
+    if let Ok(kept) = kept.lock()
+        && let Some(known) = kept.get(common)
+        && known.stamp == stamp
+        && known.at <= now
+        && now - known.at < GIT_KEPT
+    {
+        return known.answer.clone();
+    }
+    let answer = ask();
+    if let Ok(mut kept) = kept.lock() {
+        kept.insert(
+            common.to_path_buf(),
+            KeptAnswer {
+                stamp,
+                at: now,
+                answer: answer.clone(),
+            },
+        );
+    }
+    answer
+}
+
 /// `list` is explicit so callers and tests can disable all personal-state reads.
 /// An absent current repository is fine: registered repositories still work.
 pub fn collect(cwd: &Path, list: Option<&Path>, all: bool, now: u64) -> Result<Dashboard, Refusal> {
+    collect_kept(cwd, list, all, now, None)
+}
+
+/// [`collect`] that takes the worktree lists and origins from `git` when it has them. The live
+/// view collects every two seconds and keeps them there.
+pub fn collect_kept(
+    cwd: &Path,
+    list: Option<&Path>,
+    all: bool,
+    now: u64,
+    git: Option<&GitKept>,
+) -> Result<Dashboard, Refusal> {
     let mut warnings = Vec::new();
     let mut paths = match list {
         None => vec![],
@@ -387,7 +495,10 @@ pub fn collect(cwd: &Path, list: Option<&Path>, all: bool, now: u64) -> Result<D
     let mut newest = BTreeMap::new();
     let mut hidden = Hidden::default();
     for common in paths {
-        let worktrees = worktrees(&common);
+        let worktrees = match git {
+            Some(git) => git.worktrees(&common, now),
+            None => worktrees(&common),
+        };
         let name = worktrees
             .first()
             .map(|(p, _)| p.as_path())
@@ -438,7 +549,10 @@ pub fn collect(cwd: &Path, list: Option<&Path>, all: bool, now: u64) -> Result<D
                             continue;
                         }
                         if let Some(mut row) = row(&repo, &dir, &st, &worktrees, now, true) {
-                            let slug = origin.get_or_insert_with(|| github_slug(&repo.common_dir));
+                            let slug = origin.get_or_insert_with(|| match git {
+                                Some(git) => git.origin(&repo.common_dir, now),
+                                None => github_slug(&repo.common_dir),
+                            });
                             row.branch_url = slug
                                 .as_deref()
                                 .zip(row.branch.as_deref())

@@ -58,6 +58,241 @@ fn question_saved_by_refused_call_has_a_fixed_wait_fallback() {
 }
 
 #[test]
+fn the_live_view_asks_about_settled_sessions_once_and_then_seldom() {
+    use std::time::{Duration, Instant};
+    let row = |run: &str, status: RunStatus, state: State, open: &str, watch: &[&str]| {
+        let mut row = unreadable(
+            &Repository {
+                found: true,
+                name: "repo".into(),
+                common_dir: PathBuf::from("/nowhere"),
+            },
+            run.into(),
+        );
+        row.status = status;
+        row.state = state;
+        row.session.open = open.into();
+        row.session.watch = watch.iter().map(|id| id.to_string()).collect();
+        row
+    };
+    let rows = vec![
+        row("T-1", RunStatus::Open, State::Working, "open", &["child"]),
+        row(
+            "T-2",
+            RunStatus::Finished,
+            State::Done,
+            "done",
+            &["done-child"],
+        ),
+        row("T-3", RunStatus::Stopped, State::Stopped, "stopped", &[]),
+        row("T-4", RunStatus::Open, State::Abandoned, "old", &[]),
+        // A settled run that shares the session of an open run.
+        row("T-5", RunStatus::Finished, State::Done, "open", &[]),
+        row("T-6", RunStatus::Finished, State::Done, "no-answer", &[]),
+    ];
+    let start = Instant::now();
+    let answers = |ids: &[&str]| -> BTreeMap<String, opencode::Info> {
+        ids.iter()
+            .map(|id| (id.to_string(), opencode::Info::default()))
+            .collect()
+    };
+    let mut asked = opencode::Asked::default();
+    const SETTLED_ASK_SECS: u64 = opencode::SETTLED_ASK.as_secs();
+    // (name, answers before the refresh, seconds since the start, forget first, asked, watched)
+    type Step = (
+        &'static str,
+        Vec<&'static str>,
+        u64,
+        bool,
+        Vec<&'static str>,
+        Vec<&'static str>,
+    );
+    let steps: Vec<Step> = vec![
+        (
+            "every session until the server answers",
+            vec![],
+            0,
+            false,
+            vec!["open", "done", "stopped", "old", "no-answer"],
+            vec!["child", "done-child"],
+        ),
+        (
+            "an answered settled session waits",
+            vec!["open", "child", "done", "done-child", "stopped", "old"],
+            2,
+            false,
+            vec!["open", "no-answer"],
+            vec!["child"],
+        ),
+        (
+            "an answered settled session is asked again after a while",
+            vec![],
+            SETTLED_ASK_SECS + 2,
+            false,
+            vec!["open", "done", "stopped", "old", "no-answer"],
+            vec!["child", "done-child"],
+        ),
+        (
+            "a new answer waits again",
+            vec!["done", "done-child", "stopped", "old"],
+            SETTLED_ASK_SECS + 4,
+            false,
+            vec!["open", "no-answer"],
+            vec!["child"],
+        ),
+        (
+            "a gone server asks about every session again",
+            vec![],
+            SETTLED_ASK_SECS + 6,
+            true,
+            vec!["open", "done", "stopped", "old", "no-answer"],
+            vec!["child", "done-child"],
+        ),
+    ];
+    for (name, answered, secs, forget, ids, watched) in steps {
+        let now = start + Duration::from_secs(secs);
+        asked.answered(&answers(&answered), now);
+        if forget {
+            asked.forget();
+        }
+        assert_eq!(
+            asked.due(&rows, now),
+            (strings(&ids), strings(&watched)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_live_view_keeps_git_answers_until_their_files_change() {
+    if adlc_conformance::test_env::in_git_isolated_child() {
+        return;
+    }
+    use crate::testutil::git;
+    let repo = crate::testutil::temp_repo("dashboard-git-kept");
+    let trees = crate::testutil::temp_dir("dashboard-git-kept-trees");
+    git(&repo, &["commit", "--allow-empty", "-qm", "Synthetic base"]).unwrap();
+    let common = repo.join(".git");
+    enum Change {
+        None,
+        /// Add a worktree folder on a new branch.
+        Add(&'static str, &'static str),
+        /// Point a worktree's record at another folder of the same name length, and keep the
+        /// record's size and change time.
+        Retarget(&'static str, &'static str),
+        /// Switch the branch of a worktree folder.
+        Switch(&'static str, &'static str),
+        Origin(&'static str),
+    }
+    let start = 1_000_000;
+    // (name, change, milliseconds since the start, linked worktrees and branches, origin)
+    let steps = [
+        ("git answers first", Change::None, 0, vec![], None),
+        (
+            "a new worktree shows at once",
+            Change::Add("wt-a", "topic"),
+            1,
+            vec![("wt-a", "topic")],
+            None,
+        ),
+        (
+            "unchanged files keep the answer",
+            Change::Retarget("wt-a", "wt-b"),
+            2,
+            vec![("wt-a", "topic")],
+            None,
+        ),
+        (
+            "an answer is kept for a while only",
+            Change::None,
+            GIT_KEPT + 2,
+            vec![("wt-b", "topic")],
+            None,
+        ),
+        (
+            "a branch switch shows at once",
+            Change::Switch("wt-a", "other-branch"),
+            GIT_KEPT + 3,
+            vec![("wt-b", "other-branch")],
+            None,
+        ),
+        (
+            "a new origin shows at once",
+            Change::Origin("https://github.com/acme/widgets.git"),
+            GIT_KEPT + 4,
+            vec![("wt-b", "other-branch")],
+            Some("acme/widgets"),
+        ),
+    ];
+    let kept = GitKept::default();
+    for (name, change, at, linked, origin) in steps {
+        match change {
+            Change::None => {}
+            Change::Add(folder, branch) => {
+                let folder = trees.join(folder);
+                git(
+                    &repo,
+                    &[
+                        "worktree",
+                        "add",
+                        "-q",
+                        "-b",
+                        branch,
+                        folder.to_str().unwrap(),
+                    ],
+                )
+                .unwrap();
+            }
+            Change::Retarget(from, to) => {
+                let record = common.join("worktrees").join(from).join("gitdir");
+                let time = std::fs::metadata(&record).unwrap().modified().unwrap();
+                let text = std::fs::read_to_string(&record).unwrap();
+                std::fs::write(
+                    &record,
+                    text.replace(&format!("/{from}/"), &format!("/{to}/")),
+                )
+                .unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(&record)
+                    .unwrap()
+                    .set_modified(time)
+                    .unwrap();
+            }
+            Change::Switch(folder, branch) => {
+                git(&trees.join(folder), &["switch", "-q", "-c", branch]).unwrap();
+            }
+            Change::Origin(url) => {
+                git(&repo, &["remote", "add", "origin", url]).unwrap();
+            }
+        }
+        let shown: Vec<(String, String)> = kept
+            .worktrees(&common, start + at)
+            .into_iter()
+            .skip(1)
+            .map(|(path, branch)| {
+                let folder = path.file_name().unwrap().to_string_lossy().into_owned();
+                (folder, branch.unwrap_or_default())
+            })
+            .collect();
+        let linked: Vec<(String, String)> = linked
+            .iter()
+            .map(|(folder, branch)| (folder.to_string(), branch.to_string()))
+            .collect();
+        assert_eq!(shown, linked, "{name}");
+        assert_eq!(
+            kept.origin(&common, start + at).as_deref(),
+            origin,
+            "{name}"
+        );
+    }
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| item.to_string()).collect()
+}
+
+#[test]
 fn line_height_skips_hyperlink_escapes() {
     let url = "https://example.test/acme/widgets/issues/123";
     let plain = format!("\x1b[28G{url}");

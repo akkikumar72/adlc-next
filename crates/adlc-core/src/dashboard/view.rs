@@ -208,14 +208,19 @@ impl View {
         }
     }
 
-    /// Use `home` for `~` in export paths, and `stamp` in export names. For tests.
     /// Show frame `frame` of the spinner of working rows. Returns whether a visible row
     /// spins, so the caller knows whether to redraw.
     pub fn set_spinner(&mut self, frame: usize) -> bool {
         self.spinner = frame;
-        self.visible().iter().any(|row| row.state == State::Working)
+        // Without a working run, the frame needs no filter.
+        self.dashboard
+            .runs
+            .iter()
+            .any(|row| row.state == State::Working)
+            && self.visible().iter().any(|row| row.state == State::Working)
     }
 
+    /// Use `home` for `~` in export paths, and `stamp` in export names. For tests.
     pub fn set_export_base(&mut self, home: Option<PathBuf>, stamp: Option<String>) {
         self.home = home;
         self.stamp = stamp;

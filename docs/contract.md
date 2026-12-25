@@ -13153,11 +13153,16 @@ The live view has one current row, the row that the cursor is on. The owner can 
 on the visible selected runs, or on the current row when no run is selected.
 
 - It collects runs on a worker thread, one collection at a time, so a slow read cannot delay keys or the quit key.
+- It keeps the worktree list and the GitHub origin of each repository between collections, for at most 30 seconds.
+  A change of the git files that they come from shows at the next collection. These files are `HEAD`, `config` and
+  the `worktrees` folder in the shared git folder, and the `HEAD` and `gitdir` files of each worktree record. Table
+  output and JSON ask git each time.
 - Each reader of a run's `log.jsonl` opens it without blocking and reads only a regular file. These are the
   dashboard, the diagnostic report and the usage check. It reads at most the last 16 MiB, from the first whole line.
   A FIFO or a device reads as no log.
 - Each redraw overwrites the previous frame in place and clears what is left. Only entering the view clears the whole
   screen, so old frames cannot pile up in the scrollback.
+- A redraw writes nothing when the frame and the terminal size are the same as at the last write.
 - The live view sets the terminal tab title, which
   [`tab_title`](../crates/adlc-core/src/dashboard/render.rs) computes. When a run waits, fails or stalls, the title
   starts with the state symbol of the most urgent of these, in that order, and the number of runs in that state, for
@@ -13272,6 +13277,7 @@ its age and its text, in three columns:
   `not loaded: only the 10 latest expanded rows load their chat`.
 - The chats load on a worker thread. A finished or stopped run loads once. Another run loads again at most every 4
   seconds. A sent message loads its run's chat again.
+- A Claude Code chat reads the transcript again only when its size or its change time changes.
 - An OpenCode chat comes from the server ("OpenCode session name and activity" below). A Claude Code chat comes from
   the session's transcript ("Claude Code session name, tokens and activity" below): the owner's text lines and the
   `text` parts of main-thread `assistant` lines. Lines with `isSidechain` or `isMeta` and tool results do not count.
@@ -13712,6 +13718,9 @@ When to read:
 - The live view reads the server in the background, once per refresh at most. Keys and redraws do not wait for it.
   It keeps the last known name of a session when a later reply has none. It clears all names
   when it finds no server.
+- The live view asks about a session that only finished, stopped or abandoned runs use until the server answers about
+  it. Then it asks again at most once a minute, and keeps the last answer between. After it finds no server, it asks
+  about every session again. A refresh with no session to ask sends no request.
 - The live view loads chats on a worker thread too. A message, a new request and an export also run on worker threads.
   Keys and redraws do not wait for them, and the result shows on the line below the table when it comes.
 

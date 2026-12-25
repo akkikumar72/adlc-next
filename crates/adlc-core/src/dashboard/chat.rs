@@ -4,7 +4,10 @@
 //! - OpenCode messages come from the OpenCode server ([`super::opencode`]).
 //! - Claude Code messages come from the session's transcript.
 use serde_json::Value;
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 /// The most messages that the Chat section shows.
 pub const MOST: usize = 4;
@@ -203,19 +206,21 @@ pub fn from_transcript(bytes: &[u8], session: &str, request: &str) -> Chat {
 }
 
 /// The chat of a Claude Code session of the repository `common_dir`. `None` when the
-/// transcript is unknown or cannot be read.
+/// transcript is unknown or cannot be read. The live view asks again every few seconds, so a
+/// transcript whose size and change time did not change is not read again.
 pub fn claude_code(common_dir: &Path, session: &str, request: &str) -> Option<Chat> {
+    static KEPT: super::claude_code::Kept<(PathBuf, String), Chat> = Mutex::new(None);
     let session = super::claude_code::session(session);
     let transcript = crate::launch_env::recorded_transcript(common_dir, session).ok()?;
     let meta = std::fs::symlink_metadata(&transcript).ok()?;
-    if !meta.file_type().is_file()
-        || meta.len() > crate::claude_code::transcript::MAX_TRANSCRIPT_BYTES
-        || crate::claude_code::transcript::check_path(&transcript, session).is_err()
-    {
-        return None;
-    }
-    let bytes = std::fs::read(&transcript).ok()?;
-    Some(from_transcript(&bytes, session, request))
+    super::claude_code::read_kept(
+        &KEPT,
+        (transcript.clone(), request.to_owned()),
+        &transcript,
+        session,
+        &meta,
+        |bytes| from_transcript(bytes, session, request),
+    )
 }
 
 /// `text` cut to `most` characters at the end, with `mark` after the cut.
@@ -321,6 +326,93 @@ mod tests {
             [(Speaker::Agent, "First part."), (Speaker::You, "ETA?")]
         );
         assert_eq!(chat.messages[0].at, 1_767_225_602_000);
+    }
+
+    #[test]
+    fn a_claude_code_chat_reads_its_transcript_again_only_when_it_changes() {
+        const ID: &str = "0b9f1c2e-1d2a-4c55-9a77-6f3c2a1b0e9d";
+        let dir = crate::testutil::temp_dir("dashboard-chat-kept");
+        let common = dir.join("common");
+        let transcript = dir
+            .join("home/projects/synthetic")
+            .join(format!("{ID}.jsonl"));
+        std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        crate::launch_env::record(
+            &common,
+            ID,
+            &crate::launch_env::Launch {
+                grant: None,
+                eval: None,
+                env_file: None,
+                routes: Default::default(),
+                project: Some(dir.path()),
+                transcript: Some(&transcript),
+                remote: false,
+            },
+        )
+        .unwrap();
+        let user = |text: &str| json!({"type":"user","sessionId":ID,"message":{"content":text}});
+        let agent = |id: &str, text: &str| json!({"type":"assistant","sessionId":ID,"message":{"id":id,"content":[{"type":"text","text":text}]}});
+        let text = |lines: &[Value]| lines.iter().map(|line| format!("{line}\n")).collect();
+        // (name, new transcript text, keep the change time, request, expected texts)
+        type Step = (
+            &'static str,
+            Option<String>,
+            bool,
+            &'static str,
+            Vec<&'static str>,
+        );
+        let steps: Vec<Step> = vec![
+            (
+                "the first load reads the transcript",
+                Some(text(&[user("Add a note"), agent("m1", "First note")])),
+                false,
+                "Add a note",
+                vec!["First note"],
+            ),
+            (
+                "the same size and change time keep the chat",
+                Some(text(&[user("Add a note"), agent("m1", "Other note")])),
+                true,
+                "Add a note",
+                vec!["First note"],
+            ),
+            (
+                "a new size reads it again",
+                Some(text(&[
+                    user("Add a note"),
+                    agent("m1", "Other note"),
+                    agent("m2", "Next"),
+                ])),
+                false,
+                "Add a note",
+                vec!["Other note", "Next"],
+            ),
+            (
+                "another request filters the chat again",
+                None,
+                false,
+                "",
+                vec!["Add a note", "Other note", "Next"],
+            ),
+        ];
+        for (name, content, keep_time, request, expected) in steps {
+            if let Some(content) = content {
+                let before = std::fs::metadata(&transcript).and_then(|meta| meta.modified());
+                std::fs::write(&transcript, content).unwrap();
+                if keep_time {
+                    std::fs::File::options()
+                        .write(true)
+                        .open(&transcript)
+                        .unwrap()
+                        .set_modified(before.unwrap())
+                        .unwrap();
+                }
+            }
+            let chat = claude_code(&common, ID, request).expect(name);
+            let texts: Vec<&str> = chat.messages.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(texts, expected, "{name}");
+        }
     }
 
     #[test]

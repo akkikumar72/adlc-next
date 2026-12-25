@@ -9,6 +9,7 @@
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
+    hash::Hash,
     path::{Path, PathBuf},
     sync::Mutex,
     time::SystemTime,
@@ -89,9 +90,22 @@ pub fn load(common_dir: &Path, session: &str, now: u64) -> Info {
 
 type Key = (PathBuf, u64, Option<SystemTime>);
 
-/// The dashboard collects every few seconds. A transcript that did not change is not read again.
-fn cached_summary(path: &Path, session: &str, meta: &std::fs::Metadata) -> Option<Summary> {
-    static CACHE: Mutex<Option<HashMap<PathBuf, (Key, Summary)>>> = Mutex::new(None);
+/// What the dashboard read from transcripts, by an id that names the transcript and the other
+/// inputs of the read. Each value keeps the size and change time of its transcript.
+pub(super) type Kept<I, T> = Mutex<Option<HashMap<I, (Key, T)>>>;
+
+/// `parse` of the transcript `path` of `session`, which `meta` describes, kept in `kept` under
+/// `id`. The live view asks every few seconds and a transcript can hold 64 MiB, so a transcript
+/// whose size and change time did not change is not read again. `None` when the file is not a
+/// transcript that the dashboard reads, or cannot be read.
+pub(super) fn read_kept<I: Eq + Hash, T: Clone>(
+    kept: &Kept<I, T>,
+    id: I,
+    path: &Path,
+    session: &str,
+    meta: &std::fs::Metadata,
+    parse: impl FnOnce(&[u8]) -> T,
+) -> Option<T> {
     if !meta.file_type().is_file()
         || meta.len() > crate::claude_code::transcript::MAX_TRANSCRIPT_BYTES
         || crate::claude_code::transcript::check_path(path, session).is_err()
@@ -99,20 +113,27 @@ fn cached_summary(path: &Path, session: &str, meta: &std::fs::Metadata) -> Optio
         return None;
     }
     let key: Key = (path.to_path_buf(), meta.len(), meta.modified().ok());
-    if let Ok(cache) = CACHE.lock()
-        && let Some((known, summary)) = cache.as_ref().and_then(|cache| cache.get(path))
+    if let Ok(kept) = kept.lock()
+        && let Some((known, value)) = kept.as_ref().and_then(|kept| kept.get(&id))
         && *known == key
     {
-        return Some(summary.clone());
+        return Some(value.clone());
     }
     let bytes = std::fs::read(path).ok()?;
-    let summary = summary_in(&bytes, session);
-    if let Ok(mut cache) = CACHE.lock() {
-        cache
-            .get_or_insert_with(HashMap::new)
-            .insert(path.to_path_buf(), (key, summary.clone()));
+    let value = parse(&bytes);
+    if let Ok(mut kept) = kept.lock() {
+        kept.get_or_insert_with(HashMap::new)
+            .insert(id, (key, value.clone()));
     }
-    Some(summary)
+    Some(value)
+}
+
+/// The dashboard collects every few seconds. A transcript that did not change is not read again.
+fn cached_summary(path: &Path, session: &str, meta: &std::fs::Metadata) -> Option<Summary> {
+    static KEPT: Kept<PathBuf, Summary> = Mutex::new(None);
+    read_kept(&KEPT, path.to_path_buf(), path, session, meta, |bytes| {
+        summary_in(bytes, session)
+    })
 }
 
 /// What a transcript's bytes tell about `session`.

@@ -300,11 +300,33 @@ mod unix {
         parsed.unwrap_or_else(|| (24, fallback_columns()))
     }
 
+    /// The terminal's rows and columns. The kernel tells them without a new process; `stty size`
+    /// is the fallback where it cannot.
     fn dimensions() -> (usize, usize) {
+        if let Some(size) = window_size() {
+            return size;
+        }
         let size = stty(&["size"])
             .ok()
             .and_then(|out| String::from_utf8(out.stdout).ok());
         dimensions_with(size.as_deref(), || render::terminal_columns(true))
+    }
+
+    /// The rows and columns of the terminal on standard input, as `stty size` reads them. `None`
+    /// when standard input is not a terminal or the kernel reports no size.
+    #[allow(unsafe_code)]
+    fn window_size() -> Option<(usize, usize)> {
+        let mut size = libc::winsize {
+            ws_row: 0,
+            ws_col: 0,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: `ioctl` is the boundary with the kernel. TIOCGWINSZ writes one `winsize`
+        // through the pointer, which points at `size`.
+        let result = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::TIOCGWINSZ, &mut size) };
+        (result == 0 && size.ws_row > 0 && size.ws_col > 0)
+            .then(|| (usize::from(size.ws_row), usize::from(size.ws_col)))
     }
     fn now() -> u64 {
         SystemTime::now()
@@ -598,6 +620,36 @@ mod unix {
         out
     }
 
+    /// The frame on the terminal, so that a redraw that changes nothing writes nothing. The
+    /// terminal host then has no frame to parse and paint again.
+    #[derive(Default)]
+    struct Screen {
+        /// The columns, rows and text of the last frame written.
+        last: Option<(usize, usize, String)>,
+    }
+
+    impl Screen {
+        /// What to write for `screen` on a terminal of `cols` by `rows`: the whole frame, or
+        /// `None` when that frame is already on the terminal.
+        fn update(&mut self, screen: String, cols: usize, rows: usize) -> Option<String> {
+            if self
+                .last
+                .as_ref()
+                .is_some_and(|last| (last.0, last.1, last.2.as_str()) == (cols, rows, &screen))
+            {
+                return None;
+            }
+            let out = frame(&screen, cols, rows);
+            self.last = Some((cols, rows, screen));
+            Some(out)
+        }
+
+        /// Forget the frame, after something else wrote to the terminal.
+        fn forget(&mut self) {
+            self.last = None;
+        }
+    }
+
     fn open(row: &Row) -> String {
         let harness = if row.harness == Some(crate::claude_code::HARNESS) {
             "Claude Code"
@@ -636,11 +688,17 @@ mod unix {
         let mut spin_frame = 0;
         // The tab title last written, so an unchanged title is not sent again.
         let mut title: Option<String> = None;
+        // The frame last written, so an unchanged frame is not sent again.
+        let mut drawn = Screen::default();
         // OpenCode data loads on a worker so a slow server cannot delay keys or redraws.
         let mut known = std::collections::BTreeMap::new();
-        let start_loading = |rows: &[super::super::Row]| {
-            let ids = opencode::session_ids(rows);
-            let watched = opencode::watched_ids(rows, &ids);
+        // Sessions that only settled runs use are asked again only now and then.
+        let mut asked = opencode::Asked::default();
+        let start_loading = |rows: &[super::super::Row], asked: &opencode::Asked| {
+            let (ids, watched) = asked.due(rows, Instant::now());
+            if ids.is_empty() && watched.is_empty() {
+                return None;
+            }
             let (sender, receiver) = mpsc::channel();
             thread::Builder::new()
                 .name("dashboard-opencode".into())
@@ -650,17 +708,26 @@ mod unix {
                 .ok()
                 .map(|_| receiver)
         };
-        let mut loading = start_loading(&view.dashboard.runs);
+        let mut loading = start_loading(&view.dashboard.runs, &asked);
         // Runs are collected on a worker too, so a slow or stuck file read cannot stop the
         // quit key. One collection runs at a time; it remembers the `all` it was asked for.
+        // Collections reuse the git answers whose files did not change.
+        let git = Arc::new(super::super::GitKept::default());
         let start_collecting = |all: bool| {
             let cwd = cwd.to_path_buf();
             let list = list.map(Path::to_path_buf);
+            let git = Arc::clone(&git);
             let (sender, receiver) = mpsc::channel();
             thread::Builder::new()
                 .name("dashboard-collect".into())
                 .spawn(move || {
-                    let _ = sender.send(super::super::collect(&cwd, list.as_deref(), all, now()));
+                    let _ = sender.send(super::super::collect_kept(
+                        &cwd,
+                        list.as_deref(),
+                        all,
+                        now(),
+                        Some(&git),
+                    ));
                 })
                 .ok()
                 .map(|_| (receiver, all))
@@ -683,8 +750,8 @@ mod unix {
                                 Ok(mut snapshot) => {
                                     opencode::apply(&mut snapshot.runs, &known);
                                     view.refresh(snapshot);
-                                    loading =
-                                        loading.or_else(|| start_loading(&view.dashboard.runs));
+                                    loading = loading
+                                        .or_else(|| start_loading(&view.dashboard.runs, &asked));
                                 }
                                 Err(error) => {
                                     view.message = format!("{} {}", error.message, error.next);
@@ -706,8 +773,14 @@ mod unix {
                     Ok(result) => {
                         // No server clears names; a missed reply keeps the last known one.
                         match result {
-                            Some(infos) => known.extend(infos),
-                            None => known.clear(),
+                            Some(infos) => {
+                                asked.answered(&infos, Instant::now());
+                                known.extend(infos);
+                            }
+                            None => {
+                                asked.forget();
+                                known.clear();
+                            }
                         }
                         opencode::apply(&mut view.dashboard.runs, &known);
                         view.set_titles(opencode::titles(&known));
@@ -807,14 +880,20 @@ mod unix {
                 let style = render::Style::from_env(true, ascii);
                 let screen = view.draw(cols, rows, style);
                 let tab = render::tab_title(&view.dashboard.runs, style);
-                let _terminal_lock = lock_guard(&terminal.guard);
-                let mut out = io::stdout().lock();
-                if title.as_ref() != Some(&tab) {
-                    write!(out, "\x1b]2;{tab}\x07")?;
-                    title = Some(tab);
+                let new_title = (title.as_ref() != Some(&tab)).then_some(tab);
+                let new_frame = drawn.update(screen, cols, rows);
+                if new_title.is_some() || new_frame.is_some() {
+                    let _terminal_lock = lock_guard(&terminal.guard);
+                    let mut out = io::stdout().lock();
+                    if let Some(tab) = new_title {
+                        write!(out, "\x1b]2;{tab}\x07")?;
+                        title = Some(tab);
+                    }
+                    if let Some(new_frame) = new_frame {
+                        write!(out, "{new_frame}")?;
+                    }
+                    out.flush()?;
                 }
-                write!(out, "{}", frame(&screen, cols, rows))?;
-                out.flush()?;
                 redraw = false;
             }
             let mut byte = [0];
@@ -834,8 +913,10 @@ mod unix {
                         terminal.leave()?;
                         let message = open(&row);
                         terminal.enter()?;
-                        // Leaving put the old tab title back, so write the title again.
+                        // Leaving put the old tab title back and entering cleared the screen,
+                        // so write both again.
                         title = None;
+                        drawn.forget();
                         view.message = message;
                     }
                     Action::Stop(rows) => {
@@ -847,6 +928,7 @@ mod unix {
                         let message = resume(&row);
                         terminal.enter()?;
                         title = None;
+                        drawn.forget();
                         view.message = message;
                         last_refresh = Instant::now() - Duration::from_secs(2);
                     }
@@ -969,6 +1051,27 @@ mod unix {
             let wrapped = frame(&"x".repeat(81), 80, 24);
             assert!(wrapped.ends_with("\x1b[3;1H\x1b[J"), "{wrapped:?}");
         }
+        #[test]
+        fn a_redraw_writes_only_a_frame_that_is_not_on_the_terminal() {
+            let mut screen = Screen::default();
+            // (name, frame text, columns, rows, forget first, written)
+            for (name, text, cols, rows, forget, written) in [
+                ("the first frame", "one\r\ntwo", 80, 24, false, true),
+                ("the same frame", "one\r\ntwo", 80, 24, false, false),
+                ("a changed line", "one\r\nthree", 80, 24, false, true),
+                ("the same frame again", "one\r\nthree", 80, 24, false, false),
+                ("a new width", "one\r\nthree", 100, 24, false, true),
+                ("a new height", "one\r\nthree", 100, 30, false, true),
+                ("a cleared terminal", "one\r\nthree", 100, 30, true, true),
+            ] {
+                if forget {
+                    screen.forget();
+                }
+                let out = screen.update(text.to_owned(), cols, rows);
+                assert_eq!(out, written.then(|| frame(text, cols, rows)), "{name}");
+            }
+        }
+
         #[test]
         fn external_signals_restore_before_terminating() {
             use std::os::unix::process::ExitStatusExt;

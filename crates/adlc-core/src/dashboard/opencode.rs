@@ -55,6 +55,61 @@ pub fn watched_ids(rows: &[Row], ids: &[String]) -> Vec<String> {
     watched
 }
 
+/// How long the live view waits before it asks again about a session that only settled runs use.
+pub const SETTLED_ASK: Duration = Duration::from_secs(60);
+
+/// Whether the run of `row` is finished, stopped or abandoned. What the server tells about its
+/// sessions then seldom changes.
+fn settled(row: &Row) -> bool {
+    matches!(
+        row.status,
+        crate::state::RunStatus::Finished | crate::state::RunStatus::Stopped
+    ) || row.state == super::State::Abandoned
+}
+
+/// When the server last answered the live view about each session, so that a session that only
+/// settled runs use is not asked again on every refresh.
+#[derive(Debug, Default)]
+pub struct Asked(BTreeMap<String, Instant>);
+
+impl Asked {
+    /// The `session.open` and `session.watch` ids of `rows` to ask about at `now`, as
+    /// [`session_ids`] and [`watched_ids`] give them. A session of a run that can still change
+    /// is asked on every refresh. A session that only settled runs use is asked until the server
+    /// answers, then again at most every [`SETTLED_ASK`].
+    pub fn due(&self, rows: &[Row], now: Instant) -> (Vec<String>, Vec<String>) {
+        let active: std::collections::BTreeSet<&String> = opencode_rows(rows)
+            .filter(|row| !settled(row))
+            .flat_map(|row| std::iter::once(&row.session.open).chain(&row.session.watch))
+            .collect();
+        let due = |id: &String| {
+            active.contains(id)
+                || self
+                    .0
+                    .get(id)
+                    .is_none_or(|at| now.saturating_duration_since(*at) >= SETTLED_ASK)
+        };
+        let ids = session_ids(rows);
+        let watched = watched_ids(rows, &ids);
+        (
+            ids.into_iter().filter(|id| due(id)).collect(),
+            watched.into_iter().filter(|id| due(id)).collect(),
+        )
+    }
+
+    /// Record that the server answered about each session in `infos` at `now`.
+    pub fn answered(&mut self, infos: &BTreeMap<String, Info>, now: Instant) {
+        for id in infos.keys() {
+            self.0.insert(id.clone(), now);
+        }
+    }
+
+    /// Ask about every session again, as after the server was gone.
+    pub fn forget(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// What the server tells about one session: each field when known.
 /// `gone` comes from the session reply. `busy` comes from the status list.
 #[derive(Debug, Clone, Default, PartialEq)]
