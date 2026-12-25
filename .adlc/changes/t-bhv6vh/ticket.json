@@ -1,0 +1,44 @@
+{
+  "schema": "adlc.ticket/1",
+  "decisions": [
+    {
+      "answer": "yes",
+      "by": "owner",
+      "id": "D1",
+      "question": "This branch has 3 commits that no run has checked:\n- `add the browser view`\n- `add a light, dark and auto theme switch to the web view`\n- `rotate request hints and offer only installed harnesses`\n\nThe agent reports that the chat agreed this:\n> ``The work is a web view of the adlc-next dashboard (GitHub issue mentimeter/adlc-next#2750): people open `adlc-next dashboard` in a browser for a richer, friendlier view than the terminal. It was built as a local prototype to try and iterate on first, with no pull request opened; the owner committed and pushed it on branch feat/dashboard-web-view (three commits: a2c0312fc add the browser view, 0116f4334 theme switch, a389b68d2 rotate request hints and offer only installed harnesses).``\n\nReply `yes` to check the commits against this, write what to add or change, or `stop` to leave these commits alone.",
+      "specSection": "Intent"
+    }
+  ],
+  "id": "T-01MAP24JN0DKZM9N2SY8BHV6VH",
+  "links": {"issue": null, "stack": {"parent": null}},
+  "pullRequestTitle": "feat(dashboard): open the dashboard in the browser",
+  "request": {"source": {"kind": "retroactive", "ref": null}, "text": "Check the 3 commits on this branch that no run has checked."},
+  "retroactive": {"base": "f9e9039a62679321523c67e9c968d6d246711daf", "baseRef": "refs/remotes/origin/HEAD", "commitCount": 3, "commits": [{"sha": "a2c0312fc22f0e39a47a80b40cc559edd607242a", "subject": "feat(dashboard): add the browser view"}, {"sha": "0116f4334758d449a3d8f3107a69dd56c3cd55e5", "subject": "feat(dashboard): add a light, dark and auto theme switch to the web view"}, {"sha": "a389b68d2aaba52697e0c67c16c8f1477d076f5d", "subject": "feat(dashboard): rotate request hints and offer only installed harnesses"}], "head": "a389b68d2aaba52697e0c67c16c8f1477d076f5d", "intent": {"decision": "D1", "source": "answer"}, "owner": {"head": "a389b68d2aaba52697e0c67c16c8f1477d076f5d", "kind": "runner", "readAt": "2026-12-25T07:37:41Z", "reason": "no-open-pull-request"}, "patchId": "bb0775eb46e130775329bf208e2f3e38f5a2ed1a"},
+  "scope": [
+    "crates/adlc-core/src/dashboard/actions.rs",
+    "crates/adlc-core/src/dashboard/live.rs",
+    "crates/adlc-core/src/dashboard/mod.rs",
+    "crates/adlc-core/src/dashboard/opencode.rs",
+    "crates/adlc-core/src/dashboard/render.rs",
+    "crates/adlc-core/src/dashboard/repos.rs",
+    "crates/adlc-core/src/dashboard/web.rs",
+    "crates/adlc-core/src/dashboard/web/app.css",
+    "crates/adlc-core/src/dashboard/web/app.js",
+    "crates/adlc-core/src/dashboard/web/index.html",
+    "crates/adlc-core/src/dashboard/web_chat.rs",
+    "crates/adlc-core/src/engine/start.rs",
+    "crates/adlc-core/src/resume.rs",
+    "crates/adlc-core/src/worktree.rs",
+    "crates/adlc-next/src/cli.rs",
+    "crates/adlc-next/src/verbs.rs",
+    "docs/contract.md",
+    "crates/adlc-next/tests/it/dashboard_web.rs",
+    "crates/adlc-next/tests/it/dashboard.rs",
+    "crates/adlc-next/tests/it/main.rs"
+  ],
+  "signals": [{"from": "diff", "id": "behavior-change", "reason": "crates/adlc-core/src/dashboard/actions.rs changes code or executable data"}, {"from": "diff", "id": "outside-dependency", "reason": "crates/adlc-core/src/dashboard/web/app.js adds a line that names an outside dependency."}, {"from": "branch", "id": "retroactive", "reason": "This branch already has committed work that no run has checked."}, {"from": "diff", "id": "wide-change", "reason": "The change has 2272 changed lines (limit 500)"}, {"from": "diff", "id": "wide-change-deep", "reason": "The change has 2272 changed lines (limit 2000)"}],
+  "size": "deep",
+  "steps": ["plan", "plan-approval", "premortem", "base-proof", "build", "static-checks", "mutation", "review"],
+  "tests": {"required": true, "skipReason": null},
+  "title": "Open the dashboard in the browser"
+}
