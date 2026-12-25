@@ -47,9 +47,9 @@ None.
 
 - OpenCode server — not running: the chat says it is not available, and a message or an OpenCode request says no server answers. Test: `crates/adlc-next/tests/it/dashboard_web.rs`
 - OpenCode server — slow, or a reply over 32 MiB: the chat page says it is not available. Test: `crates/adlc-next/tests/it/dashboard.rs`
-- OpenCode server — session with `metadata.openchamber`: the session links to OpenChamber. Test: `crates/adlc-next/tests/it/dashboard.rs`
+- OpenCode server — session marked by OpenChamber: the session links to OpenChamber. Test: `crates/adlc-next/tests/it/dashboard.rs`
 - Browser opener — fails or is not asked: the terminal prints the link. Test: `crates/adlc-next/tests/it/dashboard_web.rs`
-- Claude Code — not on the `PATH`: the page does not offer it, and a request for it is refused. Test: `crates/adlc-next/tests/it/dashboard_web.rs`
+- Claude Code — not on the PATH: the page does not offer it, and a request for it is refused. Test: `crates/adlc-next/tests/it/dashboard_web.rs`
 - Terminal app — cannot start: the result shows the open command to run. Test: `crates/adlc-next/tests/it/dashboard_web.rs`
 - Git origin — fetch fails, or main is dirty or on another branch: the request starts in main as it is. Test: `crates/adlc-next/tests/it/dashboard_web.rs`
 - Mentimeter font server — unreachable: the page still loads, because all its own files come from the local server. Test: `crates/adlc-next/tests/it/dashboard_web.rs`

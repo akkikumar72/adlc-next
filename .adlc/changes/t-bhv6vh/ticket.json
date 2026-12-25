@@ -1,5 +1,4 @@
 {
-  "schema": "adlc.ticket/1",
   "decisions": [
     {
       "answer": "yes",
@@ -10,10 +9,52 @@
     }
   ],
   "id": "T-01MAP24JN0DKZM9N2SY8BHV6VH",
-  "links": {"issue": null, "stack": {"parent": null}},
+  "links": {
+    "issue": null,
+    "stack": {
+      "parent": null
+    }
+  },
   "pullRequestTitle": "feat(dashboard): open the dashboard in the browser",
-  "request": {"source": {"kind": "retroactive", "ref": null}, "text": "Check the 3 commits on this branch that no run has checked."},
-  "retroactive": {"base": "f9e9039a62679321523c67e9c968d6d246711daf", "baseRef": "refs/remotes/origin/HEAD", "commitCount": 3, "commits": [{"sha": "a2c0312fc22f0e39a47a80b40cc559edd607242a", "subject": "feat(dashboard): add the browser view"}, {"sha": "0116f4334758d449a3d8f3107a69dd56c3cd55e5", "subject": "feat(dashboard): add a light, dark and auto theme switch to the web view"}, {"sha": "a389b68d2aaba52697e0c67c16c8f1477d076f5d", "subject": "feat(dashboard): rotate request hints and offer only installed harnesses"}], "head": "a389b68d2aaba52697e0c67c16c8f1477d076f5d", "intent": {"decision": "D1", "source": "answer"}, "owner": {"head": "a389b68d2aaba52697e0c67c16c8f1477d076f5d", "kind": "runner", "readAt": "2026-12-25T07:37:41Z", "reason": "no-open-pull-request"}, "patchId": "bb0775eb46e130775329bf208e2f3e38f5a2ed1a"},
+  "request": {
+    "source": {
+      "kind": "retroactive",
+      "ref": null
+    },
+    "text": "Check the 3 commits on this branch that no run has checked."
+  },
+  "retroactive": {
+    "base": "f9e9039a62679321523c67e9c968d6d246711daf",
+    "baseRef": "refs/remotes/origin/HEAD",
+    "commitCount": 3,
+    "commits": [
+      {
+        "sha": "a2c0312fc22f0e39a47a80b40cc559edd607242a",
+        "subject": "feat(dashboard): add the browser view"
+      },
+      {
+        "sha": "0116f4334758d449a3d8f3107a69dd56c3cd55e5",
+        "subject": "feat(dashboard): add a light, dark and auto theme switch to the web view"
+      },
+      {
+        "sha": "a389b68d2aaba52697e0c67c16c8f1477d076f5d",
+        "subject": "feat(dashboard): rotate request hints and offer only installed harnesses"
+      }
+    ],
+    "head": "a389b68d2aaba52697e0c67c16c8f1477d076f5d",
+    "intent": {
+      "decision": "D1",
+      "source": "answer"
+    },
+    "owner": {
+      "head": "a389b68d2aaba52697e0c67c16c8f1477d076f5d",
+      "kind": "runner",
+      "readAt": "2026-12-25T07:37:41Z",
+      "reason": "no-open-pull-request"
+    },
+    "patchId": "bb0775eb46e130775329bf208e2f3e38f5a2ed1a"
+  },
+  "schema": "adlc.ticket/1",
   "scope": [
     "crates/adlc-core/src/dashboard/actions.rs",
     "crates/adlc-core/src/dashboard/live.rs",
@@ -36,9 +77,47 @@
     "crates/adlc-next/tests/it/dashboard.rs",
     "crates/adlc-next/tests/it/main.rs"
   ],
-  "signals": [{"from": "diff", "id": "behavior-change", "reason": "crates/adlc-core/src/dashboard/actions.rs changes code or executable data"}, {"from": "diff", "id": "outside-dependency", "reason": "crates/adlc-core/src/dashboard/web/app.js adds a line that names an outside dependency."}, {"from": "branch", "id": "retroactive", "reason": "This branch already has committed work that no run has checked."}, {"from": "diff", "id": "wide-change", "reason": "The change has 2272 changed lines (limit 500)"}, {"from": "diff", "id": "wide-change-deep", "reason": "The change has 2272 changed lines (limit 2000)"}],
+  "signals": [
+    {
+      "from": "diff",
+      "id": "behavior-change",
+      "reason": "crates/adlc-core/src/dashboard/actions.rs changes code or executable data"
+    },
+    {
+      "from": "diff",
+      "id": "outside-dependency",
+      "reason": "crates/adlc-core/src/dashboard/web/app.js adds a line that names an outside dependency."
+    },
+    {
+      "from": "branch",
+      "id": "retroactive",
+      "reason": "This branch already has committed work that no run has checked."
+    },
+    {
+      "from": "diff",
+      "id": "wide-change",
+      "reason": "The change has 2272 changed lines (limit 500)"
+    },
+    {
+      "from": "diff",
+      "id": "wide-change-deep",
+      "reason": "The change has 2272 changed lines (limit 2000)"
+    }
+  ],
   "size": "deep",
-  "steps": ["plan", "plan-approval", "premortem", "base-proof", "build", "static-checks", "mutation", "review"],
-  "tests": {"required": true, "skipReason": null},
+  "steps": [
+    "plan",
+    "plan-approval",
+    "premortem",
+    "base-proof",
+    "build",
+    "static-checks",
+    "mutation",
+    "review"
+  ],
+  "tests": {
+    "required": true,
+    "skipReason": null
+  },
   "title": "Open the dashboard in the browser"
 }
