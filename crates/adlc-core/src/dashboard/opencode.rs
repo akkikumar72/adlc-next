@@ -27,8 +27,10 @@ pub fn plain_id(id: &str) -> bool {
 }
 
 fn opencode_rows(rows: &[Row]) -> impl Iterator<Item = &Row> {
-    rows.iter()
-        .filter(|row| row.harness != Some(crate::claude_code::HARNESS))
+    rows.iter().filter(|row| {
+        row.harness != Some(crate::claude_code::HARNESS)
+            && row.harness != Some(crate::codex::HARNESS)
+    })
 }
 
 /// The distinct `session.open` ids of the OpenCode rows of `rows` that are safe in a URL path.

@@ -24,6 +24,7 @@ fn checked_open(row: &Row) -> Option<(&Open, &str)> {
         super::claude_code::PROGRAM => {
             flag == super::claude_code::RESUME_FLAG && super::claude_code::plain(session)
         }
+        crate::codex::PROGRAM => flag == crate::codex::RESUME && crate::codex::plain(session),
         _ => false,
     };
     if !known
@@ -80,10 +81,12 @@ pub fn open_session(row: &Row) -> io::Result<std::process::ExitStatus> {
         )
     })?;
     // The program and its flag are fixed strings. Only the checked session id comes from the row.
-    let (program, flag) = if open.command[0] == super::claude_code::PROGRAM {
-        (super::claude_code::PROGRAM, super::claude_code::RESUME_FLAG)
-    } else {
-        ("opencode", "--session")
+    let (program, flag) = match open.command[0].as_str() {
+        super::claude_code::PROGRAM => {
+            (super::claude_code::PROGRAM, super::claude_code::RESUME_FLAG)
+        }
+        crate::codex::PROGRAM => (crate::codex::PROGRAM, crate::codex::RESUME),
+        _ => ("opencode", "--session"),
     };
     std::process::Command::new(program)
         .arg(flag)
@@ -561,13 +564,15 @@ mod unix {
     }
 
     /// The chat of each row: OpenCode rows from one server, Claude Code rows from their
-    /// transcripts. `None` where it is not known.
+    /// transcripts. `None` where it is not known, and for Codex rows.
     fn load_chats(rows: Vec<Row>) -> Vec<(Row, Option<chat::Chat>)> {
         let mut server: Option<Option<opencode::Server>> = None;
         rows.into_iter()
             .map(|row| {
                 let chat = if row.harness == Some(crate::claude_code::HARNESS) {
                     chat::claude_code(&row.common_dir, &row.session.open, &row.request)
+                } else if row.harness == Some(crate::codex::HARNESS) {
+                    None
                 } else {
                     server
                         .get_or_insert_with(opencode::server)
@@ -599,10 +604,10 @@ mod unix {
     }
 
     fn open(row: &Row) -> String {
-        let harness = if row.harness == Some(crate::claude_code::HARNESS) {
-            "Claude Code"
-        } else {
-            "OpenCode"
+        let harness = match row.harness {
+            Some(crate::claude_code::HARNESS) => "Claude Code",
+            Some(crate::codex::HARNESS) => "Codex",
+            _ => "OpenCode",
         };
         match open_session(row) {
             Ok(status) if status.success() => "Session closed.".into(),

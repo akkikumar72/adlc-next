@@ -604,6 +604,14 @@ fn run(args: Vec<String>) -> Result<i32, Usage> {
     {
         session = id.clone();
     }
+    // Under Codex, the shell names the Codex thread, which is the session when --session is
+    // absent (contract §8, "The Codex adapter").
+    let codex = codex_thread();
+    if let Some(thread) = &codex
+        && !explicit_session
+    {
+        session = thread.clone();
+    }
     // Under Claude Code, a verb that changes run state runs only in the repository that the
     // session was started for, wherever the shell line ran it from (contract §8).
     if let Some(claude) = &claude
@@ -1509,7 +1517,8 @@ fn run(args: Vec<String>) -> Result<i32, Usage> {
     let engine = engine()?
         .with_eval(eval)
         .with_grant(grant)
-        .with_cloud_session(cloud_session());
+        .with_cloud_session(cloud_session())
+        .with_codex(codex.is_some());
     // A run that this build cannot read goes on with the kept copy of the build that started it
     // (contract §13, "The kept build"). The check reads only. The process becomes the copy, so the
     // exit code and the terminal are the copy's own.
@@ -2620,6 +2629,18 @@ fn forward_stdio(rest: &[String]) -> i32 {
     };
     println!("{}", mcp_call(&cwd, &request));
     0
+}
+
+/// The Codex thread whose shell runs this command line. Claude Code comes first: its shell
+/// is never a Codex thread here.
+fn codex_thread() -> Option<String> {
+    let get = |name: &str| std::env::var(name).ok();
+    if adlc_core::claude_code::inside_claude_code(&get)
+        || get(adlc_core::claude_code::HARNESS_ENV).is_some_and(|value| !value.is_empty())
+    {
+        return None;
+    }
+    adlc_core::codex::thread(&get)
 }
 
 /// Whether this process runs in a Claude Code cloud session. Only the Claude Code paths, the

@@ -42,7 +42,7 @@ flowchart TB
 | Part | What it does |
 |---|---|
 | **Owner** | The person who asks for the change. The owner answers questions, approves plans and merges. |
-| **Harness** | The agent app: [OpenCode](https://opencode.ai), or Claude Code through its hooks. It runs the AI sessions. |
+| **Harness** | The agent app: [OpenCode](https://opencode.ai), Claude Code through its hooks, or Codex through its shell. It runs the AI sessions. |
 | **Adapter** | A small plugin inside the harness. It forwards every event to the core and does what the core answers. It holds no logic. |
 | **Core** | One Rust binary. It owns the workflow, the rules and every check. |
 | **Packs** | Data files that teach the core one language or one set of review rules. |
@@ -410,7 +410,8 @@ See [configuration](configuration.md) for the settings that people change most.
 
 ## What is not built yet
 
-- Adapters for harnesses other than OpenCode and Claude Code.
+- Adapters for harnesses other than OpenCode, Claude Code and Codex.
+- The tool guard, turn ends and the `adlc_next` tool under Codex.
 - Windows support.
 - An operating-system sandbox for the agent.
 - Pull requests from forks, and git hosts other than GitHub, in the gate.

@@ -229,7 +229,7 @@ gh auth login
 `adlc-next setup` connects the core to your agent harnesses. The install script offers it when no harness is set up.
 
 ```sh
-adlc-next setup                       # finds OpenCode and Claude Code, and asks for each one
+adlc-next setup                       # finds OpenCode, Claude Code and Codex, and asks for each one
 adlc-next setup claude-code opencode  # sets up the named harnesses, without asking
 adlc-next setup --detect              # prints what setup finds, and changes nothing
 ```
@@ -240,6 +240,9 @@ adlc-next setup --detect              # prints what setup finds, and changes not
   `adlc-next`, `adlc-next-report-issue`, `adlc-next-user-config` and `adlc-pr-artifact` skills. Claude Code loads
   hooks only when a session starts, so run setup in a terminal before you start the session. For a cloud session,
   which you cannot restart, see [cloud sessions](../adapters/claude-code/README.md#cloud-sessions).
+- **Codex.** Setup installs the `adlc-next`, `adlc-next-report-issue`, `adlc-next-user-config` and
+  `adlc-pr-artifact` skills in the Codex folder. Start a new Codex session. The agent runs adlc-next in its shell, and
+  no tool guard is active yet. See [the Codex adapter](../adapters/codex/README.md).
 - **`PATH`.** When no shell finds `adlc-next` by name, setup adds its folder to your shell startup file, for
   example `~/.zshenv` for zsh. Setup names the file. Open a new terminal to use it. With zsh or fish, the agent's
   shell finds `adlc-next` too. With bash or sh it may not, but the adapters still find the binary.

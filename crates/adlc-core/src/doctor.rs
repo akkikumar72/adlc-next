@@ -898,6 +898,7 @@ fn github_line(env: &impl Fn(&str) -> Option<String>, access: &GitHubAccess) -> 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessInUse {
     ClaudeCode,
+    Codex,
     OpenChamber,
     OpenCode,
     None,
@@ -908,6 +909,7 @@ impl HarnessInUse {
     pub fn app(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
             Self::OpenChamber | Self::OpenCode | Self::None => "OpenCode",
         }
     }
@@ -916,9 +918,10 @@ impl HarnessInUse {
     pub fn line(self) -> String {
         match self {
             Self::ClaudeCode => "harness: claude-code (CLAUDECODE is set)".into(),
+            Self::Codex => "harness: codex (CODEX_THREAD_ID is set)".into(),
             Self::OpenChamber => "harness: openchamber (OPENCHAMBER_RUNTIME is set)".into(),
             Self::OpenCode => "harness: opencode (OPENCODE is set)".into(),
-            Self::None => "harness: none detected (no CLAUDECODE, OPENCODE or OPENCHAMBER_RUNTIME in this shell)".into(),
+            Self::None => "harness: none detected (no CLAUDECODE, CODEX_THREAD_ID, OPENCODE or OPENCHAMBER_RUNTIME in this shell)".into(),
         }
     }
 }
@@ -927,6 +930,8 @@ pub fn harness_in_use(env: impl Fn(&str) -> Option<String>) -> HarnessInUse {
     let present = |name: &str| env(name).is_some_and(|value| !value.is_empty());
     if crate::claude_code::inside_claude_code(&|name| env(name)) {
         HarnessInUse::ClaudeCode
+    } else if present(crate::codex::THREAD_ENV) {
+        HarnessInUse::Codex
     } else if present("OPENCHAMBER_RUNTIME") {
         HarnessInUse::OpenChamber
     } else if present("OPENCODE") {
@@ -2140,7 +2145,26 @@ fn checks(out: &mut impl Write, runs: Runs) -> io::Result<()> {
             target.dir.join("adlc-next").display()
         )?;
     }
-    current &= [opencode_state, claude_state].contains(&crate::harness_setup::State::On);
+    let codex_state = states.get(crate::harness_setup::Harness::Codex);
+    if codex_state == crate::harness_setup::State::On
+        && let Ok(dir) = crate::codex_install::target()
+    {
+        // The skills and the pin follow this core.
+        let changed = crate::codex_install::refresh(&dir, pin)?;
+        current &= !changed;
+        writeln!(
+            out,
+            "codex-adapter: {} ({})",
+            if changed {
+                "updated; start a new Codex session to load it"
+            } else {
+                "up to date"
+            },
+            dir.join("skills").display()
+        )?;
+    }
+    current &=
+        [opencode_state, claude_state, codex_state].contains(&crate::harness_setup::State::On);
     if let Some(reads) = opencode_reads_dir(|name| std::env::var_os(name))
         && reads != config
     {

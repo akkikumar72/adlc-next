@@ -10901,23 +10901,23 @@ network or a model. When its answer is not ready within 50 ms, it prints nothing
 
 #### Setup, disable or uninstall
 
-`setup` connects the core to agent harnesses: OpenCode and Claude Code. `disable` and `uninstall` undo it. These
-commands take no `--session` or `--run`.
+`setup` connects the core to agent harnesses: OpenCode, Claude Code and Codex. `disable` and `uninstall` undo it.
+These commands take no `--session` or `--run`.
 
 | Command | What it does |
 |---|---|
-| `setup [claude-code] [opencode]` | Installs the adapter of each named harness, and records it as `on`. |
+| `setup [claude-code] [codex] [opencode]` | Installs the adapter of each named harness, and records it as `on`. |
 | `setup` | Finds the harnesses on this machine and offers them, see below. |
 | `setup --project` | Also adds the Claude Code hooks and MCP server to the current repository. Implies `claude-code`. |
 | `setup --detect` | Prints the harnesses that `setup` finds as JSON, and changes nothing. |
-| `disable [claude-code] [opencode]` | Removes the adapter of each named harness, or of each harness that is `on`, and records it as `off`. |
+| `disable [claude-code] [codex] [opencode]` | Removes the adapter of each named harness, or of each harness that is `on`, and records it as `off`. |
 | `uninstall` | Removes every adapter and the record. |
 
-Usage errors: a name other than `claude-code` or `opencode`, a name given twice, `--project` with names that leave
+Usage errors: a name other than `claude-code`, `codex` or `opencode`, a name given twice, `--project` with names that leave
 out `claude-code`, `--detect` with anything else, and any argument to `uninstall`.
 
-**Detection.** A harness is found when its program is on `PATH` (`claude`, `opencode`) or its config folder exists
-(the Claude Code folder below, the OpenCode config folder). A bare `setup` offers each harness that is found or that
+**Detection.** A harness is found when its program is on `PATH` (`claude`, `codex`, `opencode`) or its config folder
+exists (the Claude Code folder below, the Codex folder, the OpenCode config folder). A bare `setup` offers each harness that is found or that
 has a record entry:
 
 - With a terminal on stdin and stdout, it asks `Set up <harness>? [Y/n]` for each one. Enter means yes.
@@ -10963,8 +10963,8 @@ file.
 `{"harnesses": {"claude-code": "on", "opencode": "off"}}`. It is not a setting: `settings` neither lists nor sets it,
 and an organisation policy cannot lock it.
 
-- A harness without an entry is `on` when its adapter is installed (the Claude Code `hook.mjs`, the OpenCode
-  `index.ts`), and `none` otherwise.
+- A harness without an entry is `on` when its adapter is installed (the Claude Code `hook.mjs`, the Codex
+  `adlc-next/binary.json`, the OpenCode `index.ts`), and `none` otherwise.
 - A personal settings file that is not JSON has no record. Without a personal settings file, the commands keep no
   record and say so, and the installed files decide.
 - Doctor, and so `update`, refreshes the adapter of each harness that is `on`, and only those. It never sets up a
@@ -11033,6 +11033,21 @@ MCP server is the `adlc-next` entry of [mcp.json](../adapters/claude-code/mcp.js
   `.mcp.json` is refused. Claude Code loads this file in every session of the repository, cloud sessions included.
 
 Restart Claude Code after a change to its hooks. The command says so when one changed.
+
+**Codex.** The Codex folder is `CODEX_HOME`, or `.codex` in the home folder. It must be an absolute path without `..`
+parts. The adapter files are `adlc-next/binary.json` and the five skill files of the Claude Code adapter, under
+`skills/` in that folder. The files have the same text as under Claude Code, so the report skill finds the pin at
+`../../adlc-next/binary.json`. Codex reads user skills from this `skills` folder.
+
+| Command | Codex adapter |
+|---|---|
+| `setup codex` | Writes the adapter files, and makes the folders that are missing. Prints `codex-adapter: installed (<skills folder>)` or `codex-adapter: up to date (<skills folder>)`. |
+| `disable`, `uninstall` | Removes the adapter files, then each adapter folder that is then empty. Other skills stay. |
+
+Doctor prints `codex-adapter: up to date (<skills folder>)`, or `codex-adapter: updated; start a new Codex session to
+load it (<skills folder>)` when it rewrote a file. A managed path of the wrong kind refuses the command, as for Claude
+Code. The adapter adds no Codex hook and no MCP server; see "The Codex adapter" (§8). Start a new Codex session after
+a change. The command says so when one changed.
 
 Restart OpenCode after a change to its plugin. Existing sessions may continue with the loaded integration until the
 restart. These commands refuse when OpenCode reads a different config folder from doctor's install folder. Align the
@@ -11746,7 +11761,8 @@ The reply has these fields:
 - `statement` and `statementDigest`: the learn statement (below) and the SHA-256 of its stored bytes.
 
 Refusals: an open learn pull request refuses `learn-pr-open`. No host access refuses `learn-host`. `--open-pr` or
-`--statement` refuses `learn-in-run` for the owner while `CLAUDECODE`, `OPENCODE` or `OPENCHAMBER_RUNTIME` is set, or
+`--statement` refuses `learn-in-run` for the owner while `CLAUDECODE`, `CODEX_THREAD_ID`, `OPENCODE` or
+`OPENCHAMBER_RUNTIME` is set, or
 while a run of the repository is open. A run whose approver lookup fails does not count. When every lookup fails, the
 proposal refuses `learn-host`. With `--open-pr`, any failed lookup refuses `learn-host`, and no pull request opens.
 No default branch
@@ -13229,8 +13245,8 @@ to the width of `Session id`. The sections, in order:
   phase, or its request is not saved yet. A done run shows no time in step.
 - Session id, Branch and Folder show where the run is. Only the first of them has the emoji. The Session id row shows
   the harness name after the full id, wrapping the name to its own line when it does not fit: `Claude` for
-  `claude-code` and `OpenCode` for `opencode`. Only the name is coloured: magenta for `Claude` and cyan for
-  `OpenCode`, on a colour terminal. The id stays plain. A run with no known harness shows the id alone.
+  `claude-code`, `Codex` for `codex` and `OpenCode` for `opencode`. Only the name is coloured: magenta for `Claude`,
+  blue for `Codex` and cyan for `OpenCode`, on a colour terminal. The id stays plain. A run with no known harness shows the id alone.
 - Without emoji, the left column has the labels only.
 - A long value wraps in the right column under itself and is never cut.
 - On a capable Unix terminal, `Folder` is an OSC 8 hyperlink to a `file://` URL of the path, and `Branch` is an OSC 8
@@ -13333,8 +13349,8 @@ acted on. An `n` answer keeps it.
   owner presses Enter to return. The line then says whether the run was resumed.
 - **Message.** `m` sends one message to the OpenCode sessions of the runs that it acts on. It asks
   `💬 Message run #<N>: ` or `💬 Message <K> runs (#…): ` and the owner types the text, then Enter. Escape sends nothing.
-  An empty text keeps the prompt open. It skips, and names in the result, a run that runs in Claude Code, that is not
-  open, that waits for the owner's answer, or whose session is unknown or gone. The message goes to the session's queue
+  An empty text keeps the prompt open. It skips, and names in the result, a run that runs in Claude Code or Codex, that
+  is not open, that waits for the owner's answer, or whose session is unknown or gone. The message goes to the session's queue
   as the owner's message. The line names where it went, the skipped runs and the first failure.
 - **New request.** `n` asks `🆕 New request in <repo>: /adlc-next <text>`. The command prefix is part of the prompt and
   is dimmed on a capable terminal, so the owner does not type it. On Enter, the live view starts a new OpenCode session
@@ -13347,7 +13363,8 @@ acted on. An `n` answer keeps it.
     leaves 10 minutes later.
   - When the request fails, no row shows and the line says why. Without the ADLC plugin, OpenCode does not know the
     command, and the line says to install the plugin.
-- **Export.** `s` writes the session of each run that it acts on to a JSON file. A run without a session is skipped.
+- **Export.** `s` writes the session of each run that it acts on to a JSON file. A run without a session, and a Codex
+  run, are skipped: the dashboard does not read Codex messages.
   - For one run, it asks `📤 Export run #<N> to: ` with a path filled in. For many runs, it asks
     `📤 Export <K> runs to folder: ` with a folder filled in. The owner can edit it. Escape exports nothing.
   - The folder is the last export folder, or the home folder at first. `~` and a relative path count from the home
@@ -13628,19 +13645,24 @@ The fields follow these rules:
 - A done run uses the last step and full progress. Other states keep the saved open step and completed-step count.
 - `questions` entries contain only `id` and `text`.
 - `handover` is the text of the open handover question, or null.
-- `harness` is the harness that started the run: `claude-code` or `opencode`. `start` records it in `state.json` as
-  `harness_name`. It is `claude-code` when the session has a session-start record (§8), and `opencode` for any other
-  start with a harness report. A run file from an older core has none. Then the row is `claude-code` when the holder
+- `harness` is the harness that started the run: `claude-code`, `codex` or `opencode`. `start` records it in
+  `state.json` as `harness_name`. It is `claude-code` when the session has a session-start record (§8), `codex` for a
+  start from the command line in a Codex shell (§8, "The Codex adapter"), and `opencode` for any other start with a
+  harness report. A run file from an older core has none. Then the row is `claude-code` when the holder
   session has a session-start record, else `opencode`. An unreadable `state.json` gives null.
 - `session.open` follows the holder's recorded parents. It stops at 32 links or at a repeated session. For a Claude
   Code run, a child session `<session_id>:<agent_id>` then becomes `<session_id>`.
 - `folder` is the worktree whose branch matches the run.
 - `open` is null without that folder or without a holder session. For an OpenCode run, the command is
-  `opencode --session <session.open>`. For a Claude Code run, it is `claude --resume <session.open>`. It is also null
-  for a Claude Code run whose session id is not 1 to 128 ASCII letters, digits, `_` and `-`, or starts with `-`, and
-  for a Claude Code cloud session, which runs in a container that this computer cannot open.
+  `opencode --session <session.open>`. For a Claude Code run, it is `claude --resume <session.open>`. For a Codex
+  run, it is `codex resume <session.open>`. It is also null for a Claude Code run whose session id is not 1 to 128
+  ASCII letters, digits, `_` and `-`, or starts with `-`, for a Claude Code cloud session, which runs in a container
+  that this computer cannot open, and for a Codex run whose session is not a thread id: a UUID in its hyphenated
+  form. `codex resume` also takes a thread name, so only a thread id is a safe argument.
 - For an OpenCode run, `gone` and `busy` come from a running OpenCode server. Without one, they are null. For
-  a Claude Code run, they come from the session's own files. Each one is about the session that `--open` opens.
+  a Claude Code run, they come from the session's own files. Each one is about the session that `--open` opens. For a
+  Codex run, they are null.
+- For a Codex run, `session.open` is the holder: the Codex thread that started the run.
 
 **Claude Code session name, tokens and activity.** The dashboard reads the files of the Claude Code session that
 `--open` opens. It never asks the OpenCode server about it. Every failure leaves the field null.
@@ -13661,6 +13683,19 @@ The fields follow these rules:
   live view shows the total under Where.
 - `busy` comes from the hook stamps (§8, "Claude Code activity stamps"). It is true when the last tool call is newer
   than the last turn end and at most 30 minutes old. Otherwise it is false. With no stamp, it is null.
+
+**Codex thread name.** The dashboard reads only `session_index.jsonl` in the Codex folder (§7.1, "Setup, disable or
+uninstall"). Codex appends one line `{"id", "thread_name", "updated_at"}` to it each time a thread gets a name. The
+file holds names, not messages. Every failure leaves `session.title` null.
+
+- The file must be a regular file of at most 8 MiB, not a link. The dashboard reads it again only when its size or
+  its change time changes.
+- Each complete line is one JSON object. A line that is not one, a last line without a line end, and a line whose `id`
+  is not a thread id are skipped.
+- `session.title` is the last non-empty `thread_name` of the run's thread, with the ends trimmed. A thread without a
+  line has no name yet, so the dashboard does not count it as gone.
+- The dashboard does not read the thread's messages. `session.tokens`, `gone` and `busy` stay null, and the live view
+  shows no chat for the run.
 
 **OpenCode session name and activity.** Every failure leaves `gone` and `busy` null and the name
 unknown. The dashboard then works as without a server.
@@ -21558,6 +21593,38 @@ documentation (`cursor.com/docs/hooks`):
 Without the capability, a Cursor run asks in plain chat text. The person gets the core's own notification only when
 they turned on `notify.waiting`.
 
+#### The Codex adapter
+
+The Codex adapter is the skills that `setup codex` installs (§7.1, "Setup, disable or uninstall"). It has no plugin,
+hook or MCP server. The agent runs the agent verbs in its shell, as the `adlc-next` skill says. In a Codex session,
+the person names the skill with `$adlc-next`, or asks for adlc-next.
+
+- Codex sets `CODEX_THREAD_ID` to the id of the thread in the shell of each command that the agent runs. When
+  `--session` is absent, the command line uses that id as the session. A value that is not a thread id, a UUID in its
+  hyphenated form, is not used.
+- Claude Code comes first. With `CLAUDECODE` or `ADLC_NEXT_HARNESS` set, the command line does not read
+  `CODEX_THREAD_ID`.
+- `start` from such a shell records `harness_name` `codex`. The dashboard then shows the run as a Codex run, and opens
+  it with `codex resume <thread>` (§7.1, "Dashboard").
+- The command line reports no capabilities and no `harness` object for Codex. So a Codex run is a run on a harness
+  that lacks every capability ("Capabilities"), and its certificate lists them.
+- The agent can set `CODEX_THREAD_ID` itself, as it can pass `--session`. So the variable gives no authority: no gate,
+  guard, grant or eval check reads it.
+- The `workspace-write` sandbox of Codex keeps `.git` read-only, so a write of run state there refuses `state-io`. The
+  person gives Codex write access to the Git folder, for example with `--add-dir`, or approves the command outside the
+  sandbox. The core does not change the sandbox.
+
+Codex has the parts that a full adapter needs, but this adapter does not use them yet:
+
+| Codex part | What a full adapter does with it | Why it is not used |
+|---|---|---|
+| Hooks: `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop` and others, in `hooks.json` or `config.toml` | `PreToolUse` can deny a call, so it can carry the tool guard (`toolHook`). `Stop` can report `turnEnded`. `SessionStart` can write a session-start record. | The guard does not read the Codex tool names yet: `Bash`, `apply_patch` with a patch text, `spawn_agent` and `mcp__<server>__<tool>`. Codex runs a new hook only after the person trusts it. |
+| MCP servers in `config.toml` | The `adlc_next` tool, with `judgeDispatch` and `triageStart`. | `adlc-next mcp` serves only Claude Code, because each call needs a session-start record. |
+| `spawn_agent` | Subagents for the roles and the reviewers (`subagents`). | Without the tool hook, the core cannot see a dispatch. |
+
+So during a Codex run, no guard denies a write outside the paths of the open step. The core still checks the step when
+the agent calls `done`.
+
 #### The Claude Code adapter
 
 Claude Code runs hooks as shell commands. Its adapter is a hook config and a small Node file,
@@ -22247,12 +22314,13 @@ does not fail doctor.
 | Line | When |
 |---|---|
 | `harness: claude-code (CLAUDECODE is set)` | `CLAUDECODE` is set and is not `0`. |
+| `harness: codex (CODEX_THREAD_ID is set)` | Otherwise, `CODEX_THREAD_ID` is set. |
 | `harness: openchamber (OPENCHAMBER_RUNTIME is set)` | Otherwise, `OPENCHAMBER_RUNTIME` is set. |
 | `harness: opencode (OPENCODE is set)` | Otherwise, `OPENCODE` is set. |
 | `harness: none detected (…)` | None of these is set. |
 
-When the harness is Claude Code, the `gh-auth` fix names "the shell or app that starts Claude Code". Otherwise it
-names OpenCode.
+When the harness is Claude Code or Codex, the `gh-auth` fix names "the shell or app that starts" that harness.
+Otherwise it names OpenCode.
 
 When the harness is Claude Code, doctor then prints one `claude-code-session:` line. It checks the session-start
 record of the current session. The line does not fail doctor, and doctor never writes a record.
@@ -22332,8 +22400,8 @@ the harness is unknown. This happens when the session-start hook did not run in 
 - A refusal, and a reply outside Claude Code, have no `harnessUnknown`.
 
 The `harness:` line, the `claude-code-session:` line, the `claude-code-model:` line and `harnessUnknown` only inform. The agent's shell can set
-`CLAUDECODE`, `OPENCODE`, `OPENCHAMBER_RUNTIME` and `CLAUDE_CODE_SESSION_ID`. So no gate, guard, grant, eval check or
-step decision reads these variables, and none of them changes what the core allows. The hand-off to a worktree (§7.1,
+`CLAUDECODE`, `CODEX_THREAD_ID`, `OPENCODE`, `OPENCHAMBER_RUNTIME` and `CLAUDE_CODE_SESSION_ID`. So no gate, guard,
+grant, eval check or step decision reads these variables, and none of them changes what the core allows. The hand-off to a worktree (§7.1,
 "In OpenChamber") reads `OPENCHAMBER_RUNTIME` only to choose who creates the worktree.
 
 #### Chat approval

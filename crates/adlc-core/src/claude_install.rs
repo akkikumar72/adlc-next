@@ -28,10 +28,10 @@ const OWNED_FILES: [(&str, &str); 2] = [
 const LEGACY_COMMAND_FILE: &str = "commands/adlc-next.md";
 /// The skills that the adapter owns, relative to the Claude Code folder. Their text depends
 /// on the running core, so `setup` builds it.
-const REPORT_SKILL_FILE: &str = "skills/adlc-next-report-issue/SKILL.md";
-const SETTINGS_SKILL_FILE: &str = "skills/adlc-next-user-config/SKILL.md";
+pub(crate) const REPORT_SKILL_FILE: &str = "skills/adlc-next-report-issue/SKILL.md";
+pub(crate) const SETTINGS_SKILL_FILE: &str = "skills/adlc-next-user-config/SKILL.md";
 const NEXT_SKILL_FILE: &str = crate::doctor::NEXT_SKILL_FILE;
-const SKILL_FILES: [&str; 5] = [
+pub(crate) const SKILL_FILES: [&str; 5] = [
     NEXT_SKILL_FILE,
     REPORT_SKILL_FILE,
     SETTINGS_SKILL_FILE,
@@ -55,8 +55,9 @@ const CLAUDE_SKILL_PIN: &str = "../../adlc-next/binary.json";
 /// The absolute path of the core that the hook script runs, relative to the Claude Code
 /// folder. `setup` writes it, so the hook never runs a bare program name.
 pub(crate) const PIN_FILE: &str = "adlc-next/binary.json";
-/// The report skill with the pin path of the Claude Code folder.
-fn report_skill() -> String {
+/// The report skill with the pin path of the Claude Code folder. The Codex folder has the same
+/// layout ([`crate::codex_install`]).
+pub(crate) fn report_skill() -> String {
     crate::doctor::REPORT_SKILL.replace(OPENCODE_SKILL_PIN, CLAUDE_SKILL_PIN)
 }
 
@@ -605,7 +606,7 @@ fn remove_legacy_command(path: &Path) -> io::Result<bool> {
 
 /// Writes `content` to the adapter file at `path` unless it already holds it. Returns whether
 /// it changed.
-fn write_owned(path: &Path, content: &str) -> io::Result<bool> {
+pub(crate) fn write_owned(path: &Path, content: &str) -> io::Result<bool> {
     // The adapter files have fixed names in the config folder. A `..` part is never one of them.
     if path
         .components()
@@ -633,7 +634,7 @@ fn write_owned(path: &Path, content: &str) -> io::Result<bool> {
 }
 
 /// Writes the core pin `pin` to `path` unless it already holds it. Returns whether it changed.
-fn write_pin(path: &Path, pin: &str) -> io::Result<bool> {
+pub(crate) fn write_pin(path: &Path, pin: &str) -> io::Result<bool> {
     if std::fs::read(path).is_ok_and(|bytes| bytes == pin.as_bytes()) {
         return Ok(false);
     }

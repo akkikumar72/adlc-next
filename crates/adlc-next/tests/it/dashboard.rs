@@ -891,6 +891,64 @@ fn claude_code_runs_open_with_resume_and_read_their_own_files() {
 }
 
 #[test]
+fn codex_runs_open_with_codex_resume_and_take_the_thread_name() {
+    const ID: &str = "019b4e2a-7c1d-7a3e-9f00-1a2b3c4d5e6f";
+    // (label, run session, title in the session index, open command)
+    let table: [(&str, &str, Option<&str>, Option<Value>); 3] = [
+        (
+            "named",
+            ID,
+            Some("Synthetic task"),
+            Some(json!(["codex", "resume", ID])),
+        ),
+        ("unnamed", ID, None, Some(json!(["codex", "resume", ID]))),
+        // Only a thread id is safe as the argument of codex resume, which also takes a name.
+        ("not a thread id", "-synthetic", None, None),
+    ];
+    for (label, session, title, open) in table {
+        let (path, common, mut st) = fixture(&format!("dashboard-codex-{label}"));
+        st.branch = git::discover(&path).unwrap().branch;
+        st.session = session.into();
+        st.harness_name = Some("codex".into());
+        save(&common, &st, NOW);
+        // The cli helper sets HOME to the repository, so the Codex folder is `.codex` there.
+        let index = path.join(".codex/session_index.jsonl");
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        let mut lines = format!(
+            "{}\n",
+            json!({"id": "019b4e2a-7c1d-7a3e-9f00-000000000002", "thread_name": "Other", "updated_at": "2026-01-01T00:00:00Z"})
+        );
+        if let Some(title) = title {
+            lines.push_str(&format!(
+                "{}\n",
+                json!({"id": ID, "thread_name": title, "updated_at": "2026-01-01T00:00:00Z"})
+            ));
+        }
+        std::fs::write(&index, lines).unwrap();
+        let out = cli(&path, &["dashboard", "--once", "--json"]);
+        assert!(out.status.success(), "{label}: {out:?}");
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let row = &value["runs"][0];
+        assert_eq!(row["harness"], "codex", "{label}: {row}");
+        assert_eq!(row["session"]["open"], session, "{label}: {row}");
+        assert_eq!(row["session"]["title"], json!(title), "{label}: {row}");
+        assert_eq!(row["open"]["command"], json!(open), "{label}: {row}");
+        // A caller without a terminal gets the command to run, never a shell that runs it.
+        let printed = cli(&path, &["dashboard", "--open", "1"]);
+        let text = String::from_utf8_lossy(&printed.stdout);
+        if open.is_some() {
+            assert!(printed.status.success(), "{label}: {printed:?}");
+            assert!(
+                text.ends_with(&format!("'codex' 'resume' '{ID}'\n")),
+                "{label}: {text}"
+            );
+        } else {
+            assert_eq!(printed.status.code(), Some(1), "{label}: {printed:?}");
+        }
+    }
+}
+
+#[test]
 fn snapshot_keeps_unchecked_session_data_but_opening_validates_it() {
     let (path, common, mut st) = fixture("dashboard-open-unchecked");
     st.branch = git::discover(&path).unwrap().branch;

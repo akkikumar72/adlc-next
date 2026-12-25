@@ -189,6 +189,9 @@ pub struct Engine {
     /// whatever the run's adapter reported (contract §8, "Plan approval in the chat under
     /// Claude Code").
     claude_mcp: bool,
+    /// Whether the command line runs in a Codex thread: its shell names the thread. `start`
+    /// then records the run's harness as Codex (contract §8, "The Codex adapter").
+    codex: bool,
 }
 
 fn record_dispatch(dir: &Path, st: &RunState, reply: &Value) -> Result<(), Refusal> {
@@ -353,6 +356,7 @@ impl Engine {
             title_certificates: Default::default(),
             serve: false,
             claude_mcp: false,
+            codex: false,
         }
     }
 
@@ -365,6 +369,12 @@ impl Engine {
     /// Marks this engine as the one behind `adlc-next mcp`.
     pub fn with_claude_mcp(mut self) -> Self {
         self.claude_mcp = true;
+        self
+    }
+
+    /// Marks this engine as the one behind the command line in a Codex thread.
+    pub fn with_codex(mut self, codex: bool) -> Self {
+        self.codex = codex;
         self
     }
 

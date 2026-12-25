@@ -688,6 +688,7 @@ fn an_agent_harness_cannot_open_a_learn_pull_request_or_write_a_statement() {
     let statement = statement.to_str().unwrap();
     for (name, value) in [
         ("CLAUDECODE", "1"),
+        ("CODEX_THREAD_ID", "019b4e2a-7c1d-7a3e-9f00-1a2b3c4d5e6f"),
         ("OPENCODE", "1"),
         ("OPENCHAMBER_RUNTIME", "1"),
     ] {
@@ -701,6 +702,7 @@ fn an_agent_harness_cannot_open_a_learn_pull_request_or_write_a_statement() {
                 .args(args)
                 .current_dir(dir)
                 .env_remove("CLAUDECODE")
+                .env_remove("CODEX_THREAD_ID")
                 .env_remove("OPENCODE")
                 .env_remove("OPENCHAMBER_RUNTIME")
                 .env(name, value)
@@ -717,6 +719,7 @@ fn an_agent_harness_cannot_open_a_learn_pull_request_or_write_a_statement() {
         .args(["learn", "propose", "--open-pr"])
         .current_dir(dir)
         .env_remove("CLAUDECODE")
+        .env_remove("CODEX_THREAD_ID")
         .env_remove("OPENCODE")
         .env_remove("OPENCHAMBER_RUNTIME")
         .env_remove("GH_TOKEN")

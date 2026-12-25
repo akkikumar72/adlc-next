@@ -14,10 +14,11 @@ use std::path::PathBuf;
 pub enum Harness {
     ClaudeCode,
     OpenCode,
+    Codex,
 }
 
 impl Harness {
-    pub const ALL: [Self; 2] = [Self::ClaudeCode, Self::OpenCode];
+    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::OpenCode, Self::Codex];
 
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|harness| harness.name() == name)
@@ -28,6 +29,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::OpenCode => "opencode",
+            Self::Codex => crate::codex::HARNESS,
         }
     }
 
@@ -35,6 +37,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::OpenCode => "OpenCode",
+            Self::Codex => "Codex",
         }
     }
 
@@ -42,6 +45,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => 0,
             Self::OpenCode => 1,
+            Self::Codex => 2,
         }
     }
 }
@@ -68,12 +72,25 @@ impl State {
 }
 
 /// The state of each harness.
-pub struct States([State; 2]);
+pub struct States([State; 3]);
 
 impl States {
     pub fn get(&self, harness: Harness) -> State {
         self.0[harness.index()]
     }
+}
+
+/// The harness names that `setup` takes, as its usage names them.
+const SETUP_NAMES: &str = "adlc-next setup claude-code|codex|opencode";
+/// Codex reads its skills when a session starts.
+const CODEX_RESTART: &str = "Start a new Codex session to load the skills.";
+
+/// The Codex folder when the Codex adapter is installed there. Removal and its checks skip a
+/// Codex folder without the adapter, so a person's own `skills` never stops `uninstall`.
+fn installed_codex() -> Option<PathBuf> {
+    crate::codex_install::target()
+        .ok()
+        .filter(|dir| crate::codex_install::installed(dir))
 }
 
 fn claude_target() -> io::Result<crate::claude_install::Target> {
@@ -93,6 +110,9 @@ fn installed(harness: Harness) -> bool {
         Harness::OpenCode => {
             opencode_config().is_ok_and(|config| crate::doctor::opencode_installed(&config))
         }
+        Harness::Codex => {
+            crate::codex_install::target().is_ok_and(|dir| crate::codex_install::installed(&dir))
+        }
     }
 }
 
@@ -104,6 +124,10 @@ fn detected(harness: Harness) -> bool {
         }
         Harness::OpenCode => {
             opencode_config().is_ok_and(|config| crate::doctor::opencode_detected(&config))
+        }
+        Harness::Codex => {
+            on_path(crate::codex::PROGRAM)
+                || crate::codex_install::target().is_ok_and(|dir| dir.is_dir())
         }
     }
 }
@@ -122,7 +146,7 @@ fn on_path(program: &str) -> bool {
 /// Each harness's state: the record's entry, or else whether its adapter is installed.
 pub(crate) fn states() -> io::Result<States> {
     let record = crate::settings::harness_record()?;
-    let mut states = [State::None; 2];
+    let mut states = [State::None; 3];
     for harness in Harness::ALL {
         states[harness.index()] = match record.get(harness.name()).and_then(Value::as_str) {
             Some("on") => State::On,
@@ -205,7 +229,7 @@ pub fn detection() -> io::Result<Value> {
         "harnesses": harnesses,
         "found": names,
         "next": match names.as_slice() {
-            [] => "Install OpenCode or Claude Code, or name a harness: adlc-next setup claude-code|opencode".to_string(),
+            [] => format!("Install OpenCode, Claude Code or Codex, or name a harness: {SETUP_NAMES}"),
             [one] => format!("Ask the person whether to set up {one}, then run adlc-next setup {one}"),
             _ => format!(
                 "Ask the person which of {} to set up, then run adlc-next setup with those names",
@@ -266,9 +290,9 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
             found.insert(0, Harness::ClaudeCode);
         }
         if found.is_empty() {
-            return Err(io::Error::other(
-                "No harness found: neither OpenCode nor Claude Code looks installed. Install one, or name it: adlc-next setup claude-code|opencode",
-            ));
+            return Err(io::Error::other(format!(
+                "No harness found: none of OpenCode, Claude Code or Codex looks installed. Install one, or name it: {SETUP_NAMES}"
+            )));
         }
         writeln!(out, "setup: found {}", titles(&found))?;
         chosen = if io::stdin().is_terminal() && io::stdout().is_terminal() {
@@ -276,7 +300,7 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
         } else {
             writeln!(
                 out,
-                "setup: no terminal to ask in, so setup connects each harness it found. Name harnesses to choose: adlc-next setup claude-code|opencode"
+                "setup: no terminal to ask in, so setup connects each harness it found. Name harnesses to choose: {SETUP_NAMES}"
             )?;
             found
         };
@@ -287,7 +311,7 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
     }
     let pin = crate::doctor::adapter_pin()?;
     // Refuse before any change, so no harness is left half set up.
-    let opencode = preflight(&chosen)?;
+    let opencode = preflight(&chosen, false)?;
     let mut restart = Vec::new();
     for harness in &chosen {
         match harness {
@@ -312,6 +336,12 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
                 };
                 if crate::claude_install::enable(&target, project, &pin, out)? {
                     restart.push("Restart Claude Code for the hook change to take effect.");
+                }
+            }
+            Harness::Codex => {
+                let dir = crate::codex_install::target()?;
+                if crate::codex_install::enable(&dir, &pin, out)? {
+                    restart.push(CODEX_RESTART);
                 }
             }
         }
@@ -389,7 +419,7 @@ pub fn uninstall(out: &mut impl Write) -> i32 {
 
 /// Removes the adapters of `harnesses`. Returns the restart lines for the harnesses that changed.
 fn remove(harnesses: &[Harness], out: &mut impl Write) -> io::Result<Vec<&'static str>> {
-    let opencode = preflight(harnesses)?;
+    let opencode = preflight(harnesses, true)?;
     let mut restart = Vec::new();
     for harness in harnesses {
         match harness {
@@ -405,6 +435,13 @@ fn remove(harnesses: &[Harness], out: &mut impl Write) -> io::Result<Vec<&'stati
                     restart.push("Restart Claude Code for the hook change to take effect.");
                 }
             }
+            Harness::Codex => {
+                if let Some(dir) = installed_codex()
+                    && crate::codex_install::remove_all(&dir)?
+                {
+                    restart.push(CODEX_RESTART);
+                }
+            }
         }
     }
     Ok(restart)
@@ -412,10 +449,21 @@ fn remove(harnesses: &[Harness], out: &mut impl Write) -> io::Result<Vec<&'stati
 
 /// The checks that must pass before any harness changes. Returns the OpenCode folder when
 /// `harnesses` holds OpenCode: it refuses when OpenCode reads another folder, or when an
-/// adapter folder is a symlink.
-fn preflight(harnesses: &[Harness]) -> io::Result<Option<PathBuf>> {
+/// adapter folder is a symlink. A removal checks the Codex folder only when the Codex adapter
+/// is installed there.
+fn preflight(harnesses: &[Harness], removing: bool) -> io::Result<Option<PathBuf>> {
     if harnesses.contains(&Harness::ClaudeCode) {
         claude_target()?;
+    }
+    if harnesses.contains(&Harness::Codex) {
+        let dir = if removing {
+            installed_codex()
+        } else {
+            Some(crate::codex_install::target()?)
+        };
+        if let Some(dir) = dir {
+            crate::codex_install::check_owned_paths(&dir, crate::doctor::LinkAction::Refuse)?;
+        }
     }
     if !harnesses.contains(&Harness::OpenCode) {
         return Ok(None);

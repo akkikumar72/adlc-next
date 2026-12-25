@@ -62,6 +62,10 @@ impl Bed {
     fn claude(&self) -> PathBuf {
         self.home.join(".claude")
     }
+
+    fn codex(&self) -> PathBuf {
+        self.home.join(".codex")
+    }
 }
 
 impl Bed {
@@ -96,11 +100,12 @@ fn setup_with_names_sets_up_only_those_harnesses_and_records_them() {
         .unwrap()
         .into_string()
         .unwrap();
-    // (harnesses named, Claude Code set up, OpenCode set up)
-    for (args, claude, opencode) in [
-        (&["setup", "claude-code"][..], true, false),
-        (&["setup", "opencode"], false, true),
-        (&["setup", "opencode", "claude-code"], true, true),
+    // (harnesses named, Claude Code set up, OpenCode set up, Codex set up)
+    for (args, claude, opencode, codex) in [
+        (&["setup", "claude-code"][..], true, false, false),
+        (&["setup", "opencode"], false, true, false),
+        (&["setup", "opencode", "claude-code"], true, true, false),
+        (&["setup", "codex"], false, false, true),
     ] {
         let bed = Bed::new("setup-named");
         // The binary under test is a Cargo build, so setup changes no shell startup file, even
@@ -122,10 +127,20 @@ fn setup_with_names_sets_up_only_those_harnesses_and_records_them() {
             opencode,
             "{args:?}: {text}"
         );
+        assert_eq!(
+            bed.codex().join("skills/adlc-next/SKILL.md").is_file(),
+            codex,
+            "{args:?}: {text}"
+        );
         assert_eq!(text.contains("Restart Claude Code"), claude, "{text}");
         assert_eq!(text.contains("Restart OpenCode"), opencode, "{text}");
+        assert_eq!(text.contains("new Codex session"), codex, "{text}");
         let mut expected = serde_json::Map::new();
-        for (on, name) in [(claude, "claude-code"), (opencode, "opencode")] {
+        for (on, name) in [
+            (claude, "claude-code"),
+            (opencode, "opencode"),
+            (codex, "codex"),
+        ] {
             if on {
                 expected.insert(name.into(), Value::from("on"));
             }
@@ -145,14 +160,22 @@ fn setup_with_names_sets_up_only_those_harnesses_and_records_them() {
 
 #[test]
 fn bare_setup_without_a_terminal_sets_up_the_harnesses_it_finds() {
-    // (Claude Code folder exists, OpenCode folder exists, harnesses set up)
-    for (claude, opencode) in [(true, false), (false, true), (true, true)] {
+    // (Claude Code folder exists, OpenCode folder exists, Codex folder exists)
+    for (claude, opencode, codex) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
         let bed = Bed::new("setup-detect");
         if claude {
             fs::create_dir_all(bed.claude()).unwrap();
         }
         if opencode {
             fs::create_dir_all(bed.opencode()).unwrap();
+        }
+        if codex {
+            fs::create_dir_all(bed.codex()).unwrap();
         }
         let path = bed.bare_path();
         let detect = bed.run(&["setup", "--detect"], &[("PATH", path.as_str())]);
@@ -166,6 +189,9 @@ fn bare_setup_without_a_terminal_sets_up_the_harnesses_it_finds() {
         }
         if opencode {
             names.push("opencode");
+        }
+        if codex {
+            names.push("codex");
         }
         assert_eq!(found["found"], serde_json::json!(names), "{found}");
         assert!(!bed.claude().join("adlc-next").exists());
@@ -184,14 +210,19 @@ fn bare_setup_without_a_terminal_sets_up_the_harnesses_it_finds() {
             opencode,
             "{text}"
         );
+        assert_eq!(
+            bed.codex().join("skills/adlc-next/SKILL.md").is_file(),
+            codex,
+            "{text}"
+        );
     }
     // With nothing found, bare setup says how to name a harness, and writes nothing.
     let bed = Bed::new("setup-detect-none");
     let path = bed.bare_path();
     let output = bed.run(&["setup"], &[("PATH", path.as_str())]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(Bed::text(&output).contains("adlc-next setup claude-code|opencode"));
-    assert!(!bed.claude().exists() && !bed.opencode().exists());
+    assert!(Bed::text(&output).contains("adlc-next setup claude-code|codex|opencode"));
+    assert!(!bed.claude().exists() && !bed.opencode().exists() && !bed.codex().exists());
 }
 
 #[test]
@@ -237,9 +268,15 @@ fn doctor_refreshes_the_recorded_harnesses_and_disable_keeps_them_off() {
     assert_eq!(bed.record(), serde_json::json!({"claude-code": "on"}));
     assert!(hook.is_file());
 
+    // A Codex folder without the adapter is the person's own: its `adlc-next` skill path of
+    // another kind neither stops uninstall nor goes away.
+    let own = bed.codex().join("skills/adlc-next");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "the person's own file").unwrap();
     let output = bed.run(&["uninstall"], &[]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(bed.record(), Value::Null);
+    assert!(own.is_file());
 }
 
 #[cfg(unix)]
@@ -331,6 +368,10 @@ fn doctor_names_the_harness_in_use() {
             &[("CLAUDECODE", "1")],
             "harness: claude-code (CLAUDECODE is set)",
         ),
+        (
+            &[("CODEX_THREAD_ID", CODEX_THREAD)],
+            "harness: codex (CODEX_THREAD_ID is set)",
+        ),
     ] {
         let text = doctor(&bed, env);
         assert!(text.lines().any(|l| l.starts_with(line)), "{env:?}: {text}");
@@ -411,6 +452,44 @@ fn start(bed: &Bed, env: &[(&str, &str)]) -> Value {
     let output = bed.run(&["start", "Export rows"], env);
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// A synthetic Codex thread id, as Codex sets it in the shell of each command.
+const CODEX_THREAD: &str = "019b4e2a-7c1d-7a3e-9f00-1a2b3c4d5e6f";
+
+#[test]
+fn codex_setup_installs_the_skills_and_a_codex_shell_names_the_run() {
+    let bed = Bed::new("setup-codex");
+    assert!(bed.run(&["setup", "codex"], &[]).status.success());
+    let skill = bed.codex().join("skills/adlc-next/SKILL.md");
+    assert!(doctor(&bed, &[]).contains("codex-adapter: up to date"));
+    fs::write(&skill, "an older skill").unwrap();
+    assert!(doctor(&bed, &[]).contains("codex-adapter: updated"));
+    assert_eq!(
+        fs::read_to_string(&skill).unwrap(),
+        adlc_core::doctor::NEXT_SKILL
+    );
+
+    let output = bed.run(&["disable", "codex"], &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(bed.record(), serde_json::json!({"codex": "off"}));
+    assert!(!skill.exists());
+    assert!(!doctor(&bed, &[]).contains("codex-adapter:"));
+
+    // A start in a Codex shell takes the thread as its session and records the harness. The
+    // fresh repository has no adapter files in its tree.
+    let fresh = Bed::new("setup-codex-start");
+    let started = start(&fresh, &[("CODEX_THREAD_ID", CODEX_THREAD)]);
+    assert_eq!(started["ok"], true, "{started}");
+    let common = adlc_core::git::discover(&fresh.repo).unwrap().common_dir;
+    let run = adlc_core::state::run_dir(&common, started["run"].as_str().unwrap());
+    let saved: Value =
+        serde_json::from_str(&fs::read_to_string(run.join("state.json")).unwrap()).unwrap();
+    assert_eq!(saved["harness_name"], "codex", "{saved}");
+    assert_eq!(saved["session"], CODEX_THREAD, "{saved}");
+    // The next verb in the same thread finds the run without --session.
+    let status = fresh.run(&["status"], &[("CODEX_THREAD_ID", CODEX_THREAD)]);
+    assert_eq!(reply(&status)["run"], started["run"], "{status:?}");
 }
 
 #[test]

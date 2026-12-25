@@ -135,15 +135,21 @@ pub fn size_text(bytes: u64) -> String {
     }
 }
 
-/// Whether the dashboard can export `row`: it has a session.
+/// Whether the dashboard can export `row`: it has a session of a harness whose messages the
+/// dashboard can read. It cannot read a Codex thread.
 pub fn exportable(row: &Row) -> bool {
-    !row.session.open.trim().is_empty()
+    !row.session.open.trim().is_empty() && row.harness != Some(crate::codex::HARNESS)
 }
 
 /// The export of `row`: the run's dashboard row and its session. An OpenCode session comes
 /// from the OpenCode server, with all its messages. A Claude Code session comes from its
 /// transcript, one value per line.
 pub fn content(row: &Row) -> Result<Value, String> {
+    if row.harness == Some(crate::codex::HARNESS) {
+        return Err(
+            "The dashboard cannot export a Codex thread. Open it with codex resume.".into(),
+        );
+    }
     let session = if row.harness == Some(crate::claude_code::HARNESS) {
         let session = super::claude_code::session(&row.session.open);
         let transcript = crate::launch_env::recorded_transcript(&row.common_dir, session)

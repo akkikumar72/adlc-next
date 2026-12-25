@@ -110,7 +110,7 @@ const fn before_text(flag: Flag) -> Flag {
 
 /// The hidden verb that the shell scripts call on Tab.
 /// The harness names that `setup` and `disable` take.
-const HARNESSES: Values = Values::Fixed(&["claude-code", "opencode"]);
+const HARNESSES: Values = Values::Fixed(&["claude-code", "codex", "opencode"]);
 
 pub const COMPLETE_VERB: &str = "__complete";
 
@@ -560,10 +560,10 @@ pub const VERBS: &[Verb] = &[
         name: "setup",
         aliases: &[],
         flags: &[flag("--project"), flag("--detect")],
-        args: &[HARNESSES, HARNESSES],
-        help: "  setup                   connect adlc-next to the agent harnesses it finds (OpenCode, Claude Code);
-                          in a terminal it asks for each one. To set up a repository, use init
-  setup claude-code|opencode  set up the named harnesses only
+        args: &[HARNESSES, HARNESSES, HARNESSES],
+        help: "  setup                   connect adlc-next to the agent harnesses it finds (OpenCode, Claude Code,
+                          Codex); in a terminal it asks for each one. To set up a repository, use init
+  setup claude-code|codex|opencode  set up the named harnesses only
   setup --project         also add the Claude Code hooks to this repository's .claude/settings.json
                           and the MCP server to its .mcp.json
   setup --detect          print the harnesses it finds and their state as JSON; change nothing",
@@ -572,8 +572,8 @@ pub const VERBS: &[Verb] = &[
         name: "disable",
         aliases: &[],
         flags: &[],
-        args: &[HARNESSES, HARNESSES],
-        help: "  disable [claude-code|opencode]  remove the adapters of the harnesses that are set up, or of the named
+        args: &[HARNESSES, HARNESSES, HARNESSES],
+        help: "  disable [claude-code|codex|opencode]  remove the adapters of the harnesses that are set up, or of the named
                           ones, and keep them off until setup",
     },
     Verb {
@@ -681,7 +681,7 @@ pub fn help() -> String {
         text.push_str(verb.help);
         text.push('\n');
     }
-    text.push_str("\nThe session defaults to `cli`, or to ADLC_NEXT_SESSION under the Claude Code hooks. A local --run takes a run id, or a run's handle (ABC-12, #242, t-k7q2mp), code or folder name. Exit codes: 0 ok, 1 refused, 2 usage.");
+    text.push_str("\nThe session defaults to `cli`, to ADLC_NEXT_SESSION under the Claude Code hooks, or to CODEX_THREAD_ID in a Codex shell. A local --run takes a run id, or a run's handle (ABC-12, #242, t-k7q2mp), code or folder name. Exit codes: 0 ok, 1 refused, 2 usage.");
     text
 }
 

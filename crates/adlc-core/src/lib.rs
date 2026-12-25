@@ -24,6 +24,8 @@ pub mod claude_code;
 pub mod claude_install;
 pub mod claude_mcp;
 pub mod cli_support;
+pub mod codex;
+pub mod codex_install;
 mod commit_subjects;
 pub mod completion;
 mod confirm;

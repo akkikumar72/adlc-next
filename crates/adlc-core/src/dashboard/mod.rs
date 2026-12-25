@@ -1,6 +1,7 @@
 //! Read-only snapshots of local runs across registered repositories.
 pub mod chat;
 pub mod claude_code;
+pub mod codex;
 pub mod derive;
 pub mod export;
 pub mod keys;
@@ -177,8 +178,8 @@ pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mutant_leftover: Option<Value>,
     pub handover: Option<String>,
-    /// The harness that started the run: `claude-code` or `opencode`. A run file from an
-    /// older core names none, so a run with no session-start record counts as OpenCode.
+    /// The harness that started the run: `claude-code`, `codex` or `opencode`. A run file from
+    /// an older core names none, so a run with no session-start record counts as OpenCode.
     pub harness: Option<&'static str>,
     pub session: Session,
     #[serde(serialize_with = "lossy_optional_path")]
@@ -235,8 +236,8 @@ pub struct Session {
     pub open: String,
     pub gone: Option<bool>,
     pub busy: Option<bool>,
-    /// The session name. Claude Code sessions only: the live view gets OpenCode names from
-    /// the OpenCode server.
+    /// The session name. Claude Code and Codex sessions only: the live view gets OpenCode
+    /// names from the OpenCode server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// The input, cache and output tokens of the session. Claude Code sessions only.
@@ -724,12 +725,13 @@ pub(crate) fn row(
         Some(_) => false,
         None => crate::claude_code::started_by_claude_code(&repo.common_dir, &st.session),
     };
+    let codex = st.harness_name.as_deref() == Some(crate::codex::HARNESS);
     let mut session = Session {
         holder: st.session.clone(),
         open: open_session.clone(),
         ..Session::default()
     };
-    if !claude {
+    if !claude && !codex {
         let children = crate::dispatch_state::snapshot(dir)
             .and_then(|record| record.child)
             .into_iter()
@@ -755,16 +757,31 @@ pub(crate) fn row(
             session.tokens = info.summary.tokens;
         }
     }
+    // The run's own thread: Codex records no parents for the core.
+    if codex {
+        open_session = st.session.clone();
+        session.open = open_session.clone();
+        if follow_sessions {
+            session.title = self::codex::title_from_env(&open_session);
+        }
+    }
     // A Claude Code cloud session runs in a container that this computer cannot open.
     let open = folder
         .as_ref()
         .filter(|_| !open_session.is_empty() && !remote)
         .filter(|_| !claude || claude_code::plain(&open_session))
+        .filter(|_| !codex || crate::codex::plain(&open_session))
         .map(|cwd| Open {
             command: if claude {
                 vec![
                     claude_code::PROGRAM.into(),
                     claude_code::RESUME_FLAG.into(),
+                    open_session.clone(),
+                ]
+            } else if codex {
+                vec![
+                    crate::codex::PROGRAM.into(),
+                    crate::codex::RESUME.into(),
                     open_session.clone(),
                 ]
             } else {
@@ -821,6 +838,8 @@ pub(crate) fn row(
         mutant_leftover: crate::mutant_leftover::status_in(worktrees, st, dir),
         harness: Some(if claude {
             crate::claude_code::HARNESS
+        } else if codex {
+            crate::codex::HARNESS
         } else {
             "opencode"
         }),
