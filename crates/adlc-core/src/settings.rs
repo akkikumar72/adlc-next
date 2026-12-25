@@ -91,7 +91,7 @@ pub struct Settings {
     /// The personal `review.autofix` level, or `None` when the personal file does not set
     /// it. It wins over the repository default when a run starts.
     pub review_autofix: Option<Autofix>,
-    /// The personal `mutation.mode`, or `None` for `inherit`: the repository's value applies.
+    /// The personal `mutation.mode`, or `None` when unset: the repository's value applies.
     pub mutation_mode: Option<adlc_packs::config::MutationMode>,
 }
 impl Default for Settings {
@@ -107,10 +107,10 @@ impl Default for Settings {
             pull_request_artifacts: None,
             plan_review_diagram: None,
             pull_request_description: None,
-            pull_request_title_rule: String::new(),
+            pull_request_title_rule: DEFAULT_PULL_REQUEST_TITLE_RULE.into(),
             pull_request_description_rule: String::new(),
-            commit_subject_rule: String::new(),
-            branch_name_rule: String::new(),
+            commit_subject_rule: DEFAULT_COMMIT_SUBJECT_RULE.into(),
+            branch_name_rule: DEFAULT_BRANCH_NAME_RULE.into(),
             session_title_rule: DEFAULT_SESSION_TITLE_RULE.into(),
             task_name_rule: DEFAULT_TASK_NAME_RULE.into(),
             questions_level: QuestionsLevel::default(),
@@ -141,6 +141,282 @@ impl Definition {
     fn is_text(&self) -> bool {
         self.options.is_empty()
     }
+}
+
+/// The default branch name template.
+pub(crate) const DEFAULT_BRANCH_NAME_RULE: &str = "{git-username}/{ticket-id}";
+/// The default commit subject template.
+pub(crate) const DEFAULT_COMMIT_SUBJECT_RULE: &str = "{type}({scope}): {title-50}";
+/// The default pull request title template.
+pub(crate) const DEFAULT_PULL_REQUEST_TITLE_RULE: &str = "{type}({scope}): {title-50}";
+
+/// Placeholder tokens and hints for each text template setting.
+fn placeholders_for(key: &str) -> &'static [(&'static str, &'static str)] {
+    const LABEL: &[(&str, &str)] = &[
+        ("{ticket-id}", "The issue key or number, such as #242"),
+        ("{phase}", "The phase or end state, such as P4 Build"),
+        ("{wait}", "⏳ while the run waits for you"),
+        ("{pr}", "The pull request number, such as #470, once open"),
+        (
+            "{label}",
+            "The title without the issue, or a short form of the request",
+        ),
+        ("{request}", "The request text"),
+        ("{repo}", "The repository folder name"),
+        ("{run}", "The run id"),
+    ];
+    const BRANCH: &[(&str, &str)] = &[
+        ("{git-username}", "Your lowercase git username"),
+        ("{whoami}", "Your lowercase system username"),
+        ("{ticket-id}", "The ticket id, such as LIT-1234"),
+        (
+            "{title-30}",
+            "A short lowercase title with dashes that fits 30 characters",
+        ),
+        (
+            "{title-50}",
+            "A short lowercase title with dashes that fits 50 characters",
+        ),
+    ];
+    const COMMIT: &[(&str, &str)] = &[
+        ("{type}", "The commit type, such as feat or fix"),
+        ("{scope}", "The commit scope, such as dashboard"),
+        ("{emoji}", "A random emoji for the change"),
+        ("{title-30}", "A short title that fits 30 characters"),
+        ("{title-50}", "A short title that fits 50 characters"),
+        ("{ticket-id}", "The ticket id, such as LIT-1234"),
+    ];
+    match key {
+        "session.titleRule" | "task.nameRule" => LABEL,
+        "branch.nameRule" => BRANCH,
+        "pullRequest.titleRule" | "commit.subjectRule" => COMMIT,
+        _ => &[],
+    }
+}
+
+/// Whether the agent fills a text setting's template. Only the deterministic session and task
+/// title templates are filled by the core.
+pub(crate) fn text_is_agentic(key: &str) -> bool {
+    matches!(
+        key,
+        "pullRequest.titleRule"
+            | "pullRequest.descriptionRule"
+            | "branch.nameRule"
+            | "commit.subjectRule"
+    )
+}
+
+/// These templates use their default when left empty.
+fn empty_is_default(key: &str) -> bool {
+    matches!(
+        key,
+        "pullRequest.titleRule" | "branch.nameRule" | "commit.subjectRule"
+    )
+}
+
+fn title_placeholder(token: &str) -> bool {
+    token
+        .strip_prefix("{title-")
+        .and_then(|rest| rest.strip_suffix('}'))
+        .filter(|digits| !digits.is_empty() && digits.len() <= 3)
+        .and_then(|digits| digits.parse::<u32>().ok())
+        .is_some_and(|n| (1..=200).contains(&n))
+}
+
+fn placeholder_allowed(key: &str, token: &str) -> bool {
+    match key {
+        "branch.nameRule" => {
+            matches!(token, "{git-username}" | "{whoami}" | "{ticket-id}")
+                || title_placeholder(token)
+        }
+        "pullRequest.titleRule" | "commit.subjectRule" => {
+            matches!(token, "{type}" | "{scope}" | "{emoji}" | "{ticket-id}")
+                || title_placeholder(token)
+        }
+        "session.titleRule" | "task.nameRule" => {
+            matches!(
+                token,
+                "{ticket-id}"
+                    | "{phase}"
+                    | "{wait}"
+                    | "{pr}"
+                    | "{label}"
+                    | "{request}"
+                    | "{repo}"
+                    | "{run}"
+            )
+        }
+        _ => true,
+    }
+}
+
+fn valid_rule_template(key: &str, text: &str) -> bool {
+    let mut rule = text;
+    while let Some(index) = rule.find(['{', '}']) {
+        if rule[index..].starts_with('}') {
+            return false;
+        }
+        let Some((inside, rest)) = rule[index + 1..].split_once('}') else {
+            return false;
+        };
+        let token = format!("{{{inside}}}");
+        if !placeholder_allowed(key, &token) {
+            return false;
+        }
+        rule = rest;
+    }
+    true
+}
+
+/// The sentence in worktree hand-off messages that names a new branch from `rule`.
+pub(crate) fn branch_rule_sentence(rule: &str) -> String {
+    let rule = if rule.trim().is_empty() {
+        DEFAULT_BRANCH_NAME_RULE
+    } else {
+        rule
+    };
+    format!(
+        "If HEAD is detached, create and switch to a new branch at HEAD. Name it from your branch name rule `{rule}`. Write the branch name in lowercase with dashes between words; {{ticket-id}} keeps its case. Fill the placeholders best effort: {{git-username}} is your lowercase git username; {{whoami}} is your lowercase system username; {{ticket-id}} is the ticket id, such as LIT-1234; {{title-N}} is a short kebab-case title that fits N characters.\n"
+    )
+}
+
+fn slug_words(text: &str) -> Vec<String> {
+    let scrubbed = scrub_title(text.trim_start());
+    let line = scrub_title(first_title_line(text.trim_start()));
+    let linear = crate::named_issue::linear(&scrubbed).map(|issue| issue.reference);
+    let is_key = |token: &str| {
+        linear.as_deref().is_some_and(|key| {
+            token
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                .eq_ignore_ascii_case(key)
+        })
+    };
+    line.split_whitespace()
+        .filter(|token| !token.contains("://") && !token.starts_with('#') && !is_key(token))
+        .flat_map(|token| token.split(|c: char| !c.is_ascii_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+fn slug_capped(words: &[String], cap: usize) -> String {
+    let mut name = String::new();
+    for word in words {
+        let next = if name.is_empty() {
+            word.clone()
+        } else {
+            format!("{name}-{word}")
+        };
+        if next.len() <= cap {
+            name = next;
+        } else if name.is_empty() {
+            name = word.chars().take(cap).collect();
+            break;
+        } else {
+            break;
+        }
+    }
+    name.trim_matches('-').to_owned()
+}
+
+fn git_username(top: &Path) -> Option<String> {
+    if let Ok(value) = crate::git::git_read(top, &["config", "--get", "github.user"]) {
+        let value = value.trim();
+        if !value.is_empty() {
+            return Some(value.to_owned());
+        }
+    }
+    whoami()
+}
+
+fn whoami() -> Option<String> {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .or_else(|_| std::env::var("LOGNAME"))
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// A concrete suggestion for `rule` from `text`, for a branch the core names in a message.
+/// Returns `None` when a placeholder cannot be filled safely.
+pub(crate) fn branch_name_suggestion(rule: &str, top: &Path, text: &str) -> Option<String> {
+    let rule = if rule.trim().is_empty() {
+        DEFAULT_BRANCH_NAME_RULE
+    } else {
+        rule
+    };
+    let scrubbed = scrub_title(text.trim_start());
+    let ticket = crate::named_issue::linear(&scrubbed)
+        .map(|issue| issue.reference)
+        .or_else(|| crate::named_issue::github_number(&scrubbed).map(|n| n.to_string()));
+    let words = slug_words(text);
+    let mut out = String::new();
+    let mut rest = rule;
+    while let Some(index) = rest.find(['{', '}']) {
+        out.push_str(&rest[..index].to_ascii_lowercase());
+        let (inside, after) = rest[index + 1..].split_once('}')?;
+        let token = format!("{{{inside}}}");
+        let value = if let Some(cap) = token
+            .strip_prefix("{title-")
+            .and_then(|value| value.strip_suffix('}'))
+            .and_then(|digits| digits.parse::<usize>().ok())
+        {
+            slug_capped(&words, cap)
+        } else {
+            match token.as_str() {
+                "{git-username}" => git_username(top).unwrap_or_default().to_ascii_lowercase(),
+                "{whoami}" => whoami().unwrap_or_default().to_ascii_lowercase(),
+                "{ticket-id}" => ticket.clone().unwrap_or_default(),
+                _ => return None,
+            }
+        };
+        if value.is_empty() {
+            return None;
+        }
+        out.push_str(&value);
+        rest = after;
+    }
+    out.push_str(&rest.to_ascii_lowercase());
+    let name = out
+        .trim_matches(['/', '-'])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-");
+    (!name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.')))
+    .then_some(name)
+}
+
+/// The pull request title template line in the `pull-request` instruction: best effort,
+/// never a refusal. The default template adds no line.
+pub(crate) fn title_rule_sentence(rule: &str) -> Option<String> {
+    let rule = rule.trim();
+    if rule.is_empty() || rule == DEFAULT_PULL_REQUEST_TITLE_RULE {
+        return None;
+    }
+    if rule.contains('{') {
+        return Some(format!(
+            "Title rule: {rule}. Fill the placeholders best effort: {{type}} is the commit type, such as feat or fix; {{scope}} is the commit scope, such as dashboard; {{emoji}} is a random emoji for the change; {{ticket-id}} is the ticket id, such as LIT-1234; {{title-N}} is a short title of at most N characters."
+        ));
+    }
+    Some(format!("Title rule: {rule}"))
+}
+
+/// The commit subject template line in an instruction: best effort, never a refusal.
+pub(crate) fn commit_rule_sentence(rule: &str) -> Option<String> {
+    let rule = rule.trim();
+    if rule.is_empty() || rule == DEFAULT_COMMIT_SUBJECT_RULE {
+        return None;
+    }
+    let legend = if rule.contains('{') {
+        " Fill the placeholders best effort: {type} is the commit type, such as feat or fix; {scope} is the commit scope, such as dashboard; {emoji} is a random emoji for the change; {ticket-id} is the ticket id, such as LIT-1234; {title-N} is a short title of at most N characters."
+    } else {
+        ""
+    };
+    Some(format!("Commit subject template: {rule}.{legend}"))
 }
 /// The title of the setting `key`, without its leading symbol, and the label of its option
 /// `value`, for a chat line about a setting that changed for one run.
@@ -179,19 +455,19 @@ fn definitions() -> Vec<Definition> {
     vec![
         Definition {
             key: "pullRequest.hold",
-            title: "🚀 Open the pull request",
-            meaning: "When the change passes certification, should the run open the pull request, or stop and leave that to you?",
+            title: "🚀 Pull request",
+            meaning: "Should the run open a pull request for the change, or hold it until you ask? An open pull request starts as a draft before review and gets its final title and description after certification.",
             default: json!(false),
             options: vec![
                 option(
                     json!(false),
                     "Open pull request",
-                    "The run opens the pull request as soon as certification passes.",
+                    "The run opens a draft pull request before review, so CI runs meanwhile, and finishes it after certification.",
                 ),
                 option(
                     json!(true),
                     "Hold pull request",
-                    "The run stops after certification. You open the pull request yourself.",
+                    "The run opens no pull request, not even the draft, and stops after certification. Say \"open the pull request\" when you want it.",
                 ),
             ],
         },
@@ -201,31 +477,23 @@ fn definitions() -> Vec<Definition> {
             meaning: "Where should a new run make its changes: in a worktree that adlc-next manages, or in this folder?",
             default: json!("reuse"),
             options: vec![
+                option(json!("off"), "Off", "Work in the main folder."),
                 option(
                     json!("reuse"),
-                    "Reuse",
-                    "Use an idle managed worktree, or make one when none is free. This folder stays clean.",
+                    "Auto",
+                    "Use an idle managed worktree, or make one when none is free.",
                 ),
                 option(
                     json!("new"),
                     "New",
-                    "Make a fresh worktree for each run. Each run starts clean, but setup takes longer.",
+                    "Make a fresh worktree for each run. Setup takes longer.",
                 ),
-                option(
-                    json!("ask"),
-                    "Ask",
-                    "Ask me at the start of each run: a worktree, or this folder.",
-                ),
-                option(
-                    json!("off"),
-                    "Off",
-                    "Work right here, in the current folder.",
-                ),
+                option(json!("ask"), "Ask", "Ask me at the start of each run."),
             ],
         },
         Definition {
             key: "owner.away",
-            title: "⏰ When you step away",
+            title: "⏰ Answers when you step away",
             meaning: "When a planning question waits for you, how long until the run takes the recommended answer by itself? It never approves a plan or answers a handover for you.",
             default: json!("off"),
             options: vec![
@@ -254,19 +522,19 @@ fn definitions() -> Vec<Definition> {
         },
         Definition {
             key: "planReview.team",
-            title: "👥 Team review of the plan",
-            meaning: "Should your team review the plan before you approve it?",
+            title: "👥 Publish plan as a draft",
+            meaning: "Should the run publish the plan as a draft pull request for team review before you approve it?",
             default: json!(false),
             options: vec![
                 option(
                     json!(false),
-                    "Off",
-                    "No team review, unless the repository turns it on.",
+                    "Keep local",
+                    "Review and approve the plan yourself in chat.",
                 ),
                 option(
                     json!(true),
-                    "Team review",
-                    "Open the plan for your team to review each time it needs approval.",
+                    "Draft PR",
+                    "Push the plan to a draft pull request and wait for a teammate's approval before you approve.",
                 ),
             ],
         },
@@ -280,7 +548,7 @@ fn definitions() -> Vec<Definition> {
                 option(
                     json!(true),
                     "Express",
-                    "Approve each plan that passes every risk check, without asking me.",
+                    "Approve each plan when no risk checks apply, without asking me.",
                 ),
             ],
         },
@@ -292,18 +560,18 @@ fn definitions() -> Vec<Definition> {
             options: vec![
                 option(
                     json!("high"),
-                    "High",
-                    "Fix critical and high findings. Medium and low findings become follow-ups.",
+                    "🔴 High",
+                    "Lower findings become follow-ups.",
                 ),
                 option(
                     json!("medium"),
-                    "Medium",
-                    "Also fix medium findings. Low findings become follow-ups.",
+                    "🟠 High and medium",
+                    "Lower findings become follow-ups.",
                 ),
                 option(
                     json!("low"),
-                    "Low",
-                    "Fix every confirmed finding, low ones too.",
+                    "🟡 High, medium and low",
+                    "Fix every confirmed finding.",
                 ),
             ],
         },
@@ -311,13 +579,8 @@ fn definitions() -> Vec<Definition> {
             key: "mutation.mode",
             title: "🧬 Mutation testing",
             meaning: "Should the mutation step run mutants on the changed lines, or only write a preview of what it would run? A run keeps the mode it has at plan approval.",
-            default: json!("inherit"),
+            default: json!("off"),
             options: vec![
-                option(
-                    json!("inherit"),
-                    "Inherit",
-                    "Use the repository's mutation.mode. Without one, mutation is off.",
-                ),
                 option(
                     json!("off"),
                     "Off",
@@ -332,25 +595,25 @@ fn definitions() -> Vec<Definition> {
         },
         Definition {
             key: "pullRequest.draft",
-            title: "📝 Draft or ready",
+            title: "📝 Mark PR as ready",
             meaning: "The pull request opens as a draft before review. When the run ends, should it be ready for review, or stay a draft?",
             default: json!(false),
             options: vec![
-                option(
-                    json!(false),
-                    "Ready",
-                    "Mark the pull request ready for review, so that the reviewers get a notification.",
-                ),
                 option(
                     json!(true),
                     "Draft",
                     "Keep the pull request a draft. You mark it ready yourself.",
                 ),
+                option(
+                    json!(false),
+                    "Ready",
+                    "Mark the pull request ready for review, so that the reviewers get a notification.",
+                ),
             ],
         },
         Definition {
             key: "pullRequest.issueComment",
-            title: "💬 Comment on the issue",
+            title: "💬 Comment on issue with the \"diff\"",
             meaning: "After the pull request opens, should the run comment on the named GitHub or Linear issue where the build differs from what the issue asked for?",
             default: json!(false),
             options: vec![
@@ -364,7 +627,7 @@ fn definitions() -> Vec<Definition> {
         },
         Definition {
             key: "pullRequest.artifacts",
-            title: "📦 Run report and tour",
+            title: "📦 Publish a code tour",
             meaning: "How often should a run publish the run report and the architecture tour on the pull request's Artifacts tab? Unset, the repository's setting applies, then complex with a GitHub origin or off without one.",
             default: json!("off"),
             options: vec![
@@ -390,7 +653,7 @@ fn definitions() -> Vec<Definition> {
             key: "planReview.diagram",
             title: "🗺️ Plan diagram",
             meaning: "How often should the agent draw an architecture diagram of the planned change in the chat, before you approve the plan? Unset, the repository's setting applies.",
-            default: json!("off"),
+            default: json!("complex"),
             options: vec![
                 option(json!("off"), "○○○ Off", "Draw no plan diagram."),
                 option(
@@ -418,7 +681,7 @@ fn definitions() -> Vec<Definition> {
             options: vec![
                 option(
                     json!("update"),
-                    "Update",
+                    "Replace",
                     "Let the run rewrite the description by the guide.",
                 ),
                 option(
@@ -428,32 +691,41 @@ fn definitions() -> Vec<Definition> {
                 ),
             ],
         },
-        text(
-            "pullRequest.titleRule",
-            "✏️ PR title rule",
-            "Type a rule for pull request titles, for example \"Start the summary with a verb\". The repository's own title rule wins over it. Commit subjects keep the conventional commit form. An empty answer clears it.",
-        ),
+        Definition {
+            default: json!(DEFAULT_PULL_REQUEST_TITLE_RULE),
+            ..text(
+                "pullRequest.titleRule",
+                "✏️ PR title rule",
+                "Type a template for pull request titles, using {type}, {scope}, {emoji}, {title-30}, {title-50} or {ticket-id}, for example \"{type}({scope}): {title-50} [{ticket-id}]\". The agent fills the placeholders best effort. The repository's own title rule wins over it. An empty answer goes back to {type}({scope}): {title-50}.",
+            )
+        },
         text(
             "pullRequest.descriptionRule",
             "🧾 PR description rule",
             "Type a rule for pull request descriptions, for example \"Lead with the user\". It never removes a heading of the repository's template. An empty answer clears it.",
         ),
-        text(
-            "commit.subjectRule",
-            "🧷 Commit subject rule",
-            "Type a rule for commit subjects, for example \"Name the ticket in the scope\". Subjects keep the conventional commit form, and the repository's commit pattern wins over it. An empty answer clears it.",
-        ),
-        text(
-            "branch.nameRule",
-            "🌿 Branch name rule",
-            "Type a rule for branch names. It is saved but does not name branches yet. An empty answer clears it.",
-        ),
+        Definition {
+            default: json!(DEFAULT_COMMIT_SUBJECT_RULE),
+            ..text(
+                "commit.subjectRule",
+                "🧷 Commit subject rule",
+                "Type a template for commit subjects, using {type}, {scope}, {emoji}, {title-30}, {title-50} or {ticket-id}, for example \"{type}({scope}): {title-50} [{ticket-id}]\". The agent fills the placeholders best effort. An empty answer goes back to {type}({scope}): {title-50}.",
+            )
+        },
+        Definition {
+            default: json!(DEFAULT_BRANCH_NAME_RULE),
+            ..text(
+                "branch.nameRule",
+                "🌿 Branch name rule",
+                "Type a template for branch names, using {git-username}, {whoami}, {ticket-id}, {title-30} or {title-50}, for example \"{git-username}/{ticket-id}-{title-30}\". Write the branch name in lowercase with dashes. An empty answer goes back to {git-username}/{ticket-id}.",
+            )
+        },
         Definition {
             default: json!(DEFAULT_SESSION_TITLE_RULE),
             ..text(
                 "session.titleRule",
                 "🏷️ Session title",
-                "Type a label template for the session title, using {label}, {request}, {repo} or {run}, for example \"{repo}: {label}\". An empty answer turns off automatic session titles.",
+                "Type a title template, using {ticket-id}, {phase}, {wait}, {pr}, {label}, {request}, {repo} or {run}, for example \"[{ticket-id}] {phase}{wait} • {label}\". Each part can go where you want. An empty answer turns off automatic session titles.",
             )
         },
         Definition {
@@ -461,7 +733,7 @@ fn definitions() -> Vec<Definition> {
             ..text(
                 "task.nameRule",
                 "📌 Worktree task name",
-                "Type a label template for the OpenChamber worktree task, using {label}, {request}, {repo} or {run}. An empty answer turns automatic task names off.",
+                "Type a title template, using {ticket-id}, {phase}, {wait}, {pr}, {label}, {request}, {repo} or {run}, for example \"[{ticket-id}] {phase}{wait} • {label}\". An empty answer turns automatic task names off.",
             )
         },
         Definition {
@@ -472,17 +744,17 @@ fn definitions() -> Vec<Definition> {
             options: vec![
                 option(
                     json!("default"),
-                    "Default",
-                    "Ask the usual planning questions.",
+                    "●○○ At approval",
+                    "The planner asks its questions; you answer them at plan approval, with its recommended answers already picked.",
                 ),
                 option(
                     json!("close-calls"),
-                    "Close calls",
+                    "●●○ Close calls",
                     "Ask only when there is no clear recommended answer. The spec records the other choices.",
                 ),
                 option(
                     json!("every-choice"),
-                    "Every choice",
+                    "●●● Every choice",
                     "Ask about each choice that the spec makes.",
                 ),
             ],
@@ -494,28 +766,28 @@ fn definitions() -> Vec<Definition> {
             default: json!(true),
             options: vec![
                 option(
-                    json!(true),
-                    "On",
-                    "Record the reported answer as the agent's. The plan approval lists it.",
-                ),
-                option(
                     json!(false),
                     "Off",
                     "Ask me to confirm each reported answer.",
+                ),
+                option(
+                    json!(true),
+                    "On",
+                    "Record the reported answer as the agent's. The plan approval lists it.",
                 ),
             ],
         },
         Definition {
             key: "notify.waiting",
-            title: "🔔 Waiting notifications",
-            meaning: "Should you get a notification when the run starts waiting for you, and one when it finishes?",
+            title: "🔔 Notify when a run ends",
+            meaning: "Should adlc-next notify you when a run finishes or stops abruptly?",
             default: json!(false),
             options: vec![
-                option(json!(false), "Off", "Send no notifications."),
+                option(json!(false), "Off", "Your harness may still notify you."),
                 option(
                     json!(true),
                     "On",
-                    "Notify me once when the run starts waiting for me, and once when it finishes.",
+                    "Send one notification when the run finishes, and one when it stops abruptly.",
                 ),
             ],
         },
@@ -527,27 +799,414 @@ fn definitions() -> Vec<Definition> {
             options: vec![
                 option(
                     json!("off"),
-                    "Off",
+                    "○○○ Off",
                     "Standing grants carry no level of their own. The repository level applies.",
                 ),
                 option(
                     json!("strict"),
-                    "Strict",
+                    "●○○ Strict",
                     "Standing grants carry the strict level.",
                 ),
                 option(
                     json!("standard"),
-                    "Standard",
+                    "●●○ Standard",
                     "Standing grants open the low-risk gates that they name.",
                 ),
                 option(
                     json!("autonomous"),
-                    "Autonomous",
+                    "●●● Autonomous",
                     "Standing grants also open the risky gates that they name.",
                 ),
             ],
         },
     ]
+}
+
+/// The groups of the settings views, in the order they show: id and title.
+/// Each group lists its keys in the order that a view shows them: the order in which they
+/// matter to a run. The settings list keeps its own order.
+const GROUPS: &[(&str, &str, &[&str])] = &[
+    (
+        "pullRequests",
+        "🚀 Pull requests",
+        &[
+            "pullRequest.draft",
+            "pullRequest.hold",
+            "pullRequest.issueComment",
+            "pullRequest.artifacts",
+            "pullRequest.description",
+        ],
+    ),
+    (
+        "planning",
+        "🗺️ Planning",
+        &[
+            "planReview.team",
+            "approval.express",
+            "planReview.diagram",
+            "questions.level",
+            "questions.agentAnswers",
+        ],
+    ),
+    (
+        "review",
+        "🔧 Build and review",
+        &["review.autofix", "mutation.mode"],
+    ),
+    (
+        "runs",
+        "🌳 Where and when runs work",
+        &["worktree.mode", "owner.away", "notify.waiting"],
+    ),
+    (
+        "names",
+        "✏️ Names and rules",
+        &[
+            "pullRequest.titleRule",
+            "pullRequest.descriptionRule",
+            "commit.subjectRule",
+            "branch.nameRule",
+            "session.titleRule",
+            "task.nameRule",
+        ],
+    ),
+    ("safety", "🛂 Safety", &["humanGates.level"]),
+];
+
+/// The group of a setting, the hidden words that also find it in a search, and examples for a
+/// text setting. A view shows the examples as answers to pick.
+fn presentation(
+    key: &str,
+) -> (
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+) {
+    match key {
+        "pullRequest.hold" => (
+            "pullRequests",
+            &["pr", "open", "hold", "certify", "publish", "stop"],
+            &[],
+        ),
+        "pullRequest.draft" => ("pullRequests", &["pr", "draft", "ready", "review"], &[]),
+        "pullRequest.description" => (
+            "pullRequests",
+            &["pr", "body", "description", "overwrite", "footer"],
+            &[],
+        ),
+        "pullRequest.issueComment" => (
+            "pullRequests",
+            &["issue", "comment", "github", "linear", "ticket", "notify"],
+            &[],
+        ),
+        "pullRequest.artifacts" => (
+            "pullRequests",
+            &[
+                "artifact",
+                "render",
+                "rendering",
+                "report",
+                "tour",
+                "diagram",
+                "visual",
+                "picture",
+                "plan",
+                "html",
+            ],
+            &[],
+        ),
+        "planReview.diagram" => (
+            "planning",
+            &[
+                "diagram",
+                "plan",
+                "picture",
+                "visual",
+                "architecture",
+                "artifact",
+                "render",
+                "rendering",
+            ],
+            &[],
+        ),
+        "planReview.team" => (
+            "planning",
+            &[
+                "team",
+                "review",
+                "plan",
+                "approval",
+                "colleagues",
+                "share",
+                "draft",
+                "pr",
+            ],
+            &[],
+        ),
+        "approval.express" => (
+            "planning",
+            &["approval", "approve", "express", "auto", "plan", "risk"],
+            &[],
+        ),
+        "questions.level" => (
+            "planning",
+            &["questions", "ask", "planner", "choices", "grill"],
+            &[],
+        ),
+        "questions.agentAnswers" => (
+            "planning",
+            &["agent", "answers", "chat", "questions", "decisions"],
+            &[],
+        ),
+        "review.autofix" => (
+            "review",
+            &[
+                "review",
+                "autofix",
+                "fix",
+                "findings",
+                "severity",
+                "follow-up",
+            ],
+            &[],
+        ),
+        "mutation.mode" => (
+            "review",
+            &["mutation", "mutants", "tests", "harden", "coverage"],
+            &[],
+        ),
+        "worktree.mode" => (
+            "runs",
+            &["worktree", "checkout", "branch", "folder", "workspace"],
+            &[],
+        ),
+        "owner.away" => (
+            "runs",
+            &["away", "afk", "timeout", "idle", "recommended", "wait"],
+            &[],
+        ),
+        "notify.waiting" => (
+            "runs",
+            &[
+                "notify",
+                "notification",
+                "alert",
+                "waiting",
+                "ping",
+                "finished",
+                "stopped",
+            ],
+            &[],
+        ),
+        "humanGates.level" => (
+            "safety",
+            &[
+                "gates",
+                "grant",
+                "standing",
+                "autonomous",
+                "strict",
+                "safety",
+                "human",
+            ],
+            &[],
+        ),
+        "pullRequest.titleRule" => (
+            "names",
+            &["pr", "title", "rule", "naming", "template"],
+            &[
+                "{type}({scope}): {title-50}",
+                "{type}({scope}): {title-50} [{ticket-id}]",
+            ],
+        ),
+        "pullRequest.descriptionRule" => (
+            "names",
+            &["pr", "description", "body", "rule", "template"],
+            &["Lead with the user", "Keep it under ten lines"],
+        ),
+        "commit.subjectRule" => (
+            "names",
+            &["commit", "subject", "message", "rule", "template"],
+            &[
+                "{type}({scope}): {title-50}",
+                "{type}({scope}): {title-50} [{ticket-id}]",
+            ],
+        ),
+        "branch.nameRule" => (
+            "names",
+            &["branch", "name", "rule", "naming", "template"],
+            &[
+                "{git-username}/{ticket-id}",
+                "{git-username}/{ticket-id}-{title-30}",
+                "{whoami}/{ticket-id}",
+            ],
+        ),
+        "session.titleRule" => (
+            "names",
+            &["session", "title", "chat", "name", "template", "label"],
+            &[
+                "[{ticket-id}] {phase}{wait} • {label}",
+                "[{ticket-id}] {phase}{wait} • {pr} {label}",
+                "{phase} {wait} • {label}",
+            ],
+        ),
+        "task.nameRule" => (
+            "names",
+            &[
+                "worktree",
+                "task",
+                "name",
+                "openchamber",
+                "template",
+                "label",
+            ],
+            &[
+                "[{ticket-id}] {phase}{wait} • {label}",
+                "[{ticket-id}] {phase}{wait} • {pr} {label}",
+                "{phase} {wait} • {label}",
+            ],
+        ),
+        _ => ("runs", &[], &[]),
+    }
+}
+
+/// What a setting does when you leave it at its default, for a settings view. The meaning stays
+/// the question that the settings skill asks.
+fn summary(key: &str) -> &'static str {
+    match key {
+        "pullRequest.draft" => "When the run ends, the pull request is marked ready for review.",
+        "pullRequest.hold" => {
+            "The run opens a draft pull request before review, and finishes it after certification."
+        }
+        "pullRequest.issueComment" => {
+            "Notifies of each thing that the build does differently from what the issue asked."
+        }
+        "pullRequest.artifacts" => {
+            "Publish a tour of the build on the pull request's Artifacts tab."
+        }
+        "pullRequest.description" => "When a pull request exists, the run keeps its description.",
+        "planReview.team" => {
+            "Publish the plan as a draft pull request before P1 approval so your team can review it before any code is written."
+        }
+        "approval.express" => "Every plan requires your approval.",
+        "planReview.diagram" => {
+            "Before you approve a plan, the agent can draw a diagram of the planned changes."
+        }
+        "questions.level" => "The planner asks only what it needs.",
+        "questions.agentAnswers" => {
+            "If your agent reports your answer to a planning question from chat, the plan approval lists it without asking you again."
+        }
+        "review.autofix" => {
+            "The run fixes high and medium review findings by itself. Low findings become follow-ups."
+        }
+        "mutation.mode" => {
+            "Plant tiny bugs in the changed lines and checks that a test catches each one."
+        }
+        "worktree.mode" => "Runs work in a worktree that adlc-next manages.",
+        "owner.away" => {
+            "While you're away, a planning question that waits takes its recommended answer after the time you set. It never approves a plan or answers a handover for you."
+        }
+        "notify.waiting" => "Notify when a run finishes or stops abruptly.",
+        "pullRequest.titleRule" => "Pull request titles use {type}({scope}): {title-50}.",
+        "pullRequest.descriptionRule" => {
+            "Pull request descriptions follow the repository's conventions."
+        }
+        "commit.subjectRule" => "Commit subjects use {type}({scope}): {title-50}.",
+        "branch.nameRule" => "Branch names are lowercase, with dashes between words.",
+        "session.titleRule" => {
+            "Session titles show the issue and its title, or a short form of the request."
+        }
+        "task.nameRule" => "OpenChamber worktree tasks get the same name as the session title.",
+        "humanGates.level" => {
+            "A standing grant lets runs pass the approval gates that it names without you, until it expires. It adds no level of its own: the repository's gate level and limits decide."
+        }
+        _ => "",
+    }
+}
+
+/// When a setting acts on a run: in the phases of some steps, as the run starts, in the app UI
+/// only, or in any phase.
+enum Acts {
+    Steps(&'static [&'static str]),
+    /// Mostly in the phases of some steps; the text names where else it acts.
+    Mostly(&'static [&'static str], &'static str),
+    Start,
+    Ui,
+    Anytime,
+}
+
+fn acts(key: &str) -> Acts {
+    match key {
+        "pullRequest.draft"
+        | "pullRequest.issueComment"
+        | "pullRequest.artifacts"
+        | "pullRequest.description"
+        | "pullRequest.titleRule"
+        | "pullRequest.descriptionRule" => Acts::Steps(&["pull-request"]),
+        // A held run opens no draft before review, and no pull request at the end.
+        "pullRequest.hold" => Acts::Steps(&["review", "pull-request"]),
+        "planReview.team" | "approval.express" | "planReview.diagram" => {
+            Acts::Steps(&["plan-approval"])
+        }
+        "questions.level" | "questions.agentAnswers" | "owner.away" => Acts::Steps(&["questions"]),
+        "review.autofix" => Acts::Steps(&["review"]),
+        "mutation.mode" => Acts::Steps(&["mutation"]),
+        "worktree.mode" | "branch.nameRule" | "commit.subjectRule" => Acts::Start,
+        "session.titleRule" | "task.nameRule" | "notify.waiting" => Acts::Ui,
+        // Most gates that a standing grant opens are planning ones; handovers can come at any step.
+        "humanGates.level" => Acts::Mostly(
+            &["questions", "plan-approval"],
+            "and handovers in any phase",
+        ),
+        _ => Acts::Anytime,
+    }
+}
+
+/// The phase of a setting for a view: a short pill text, its full label, and the steps it acts
+/// in. Phase names come from the one step-to-phase table.
+fn phase_view(key: &str) -> Value {
+    match acts(key) {
+        Acts::Start => json!({"short": "P0", "label": "P0 • Start", "steps": []}),
+        Acts::Ui => json!({
+            "short": "UI",
+            "label": "App & UI only — changes how runs appear or notify you, not git or code",
+            "steps": [],
+        }),
+        Acts::Anytime => json!({"short": "Any", "label": "Any phase", "steps": []}),
+        Acts::Mostly(steps, rest) => {
+            let mut view = phase_view_of(steps);
+            view["label"] = json!(format!(
+                "{}, {rest}",
+                view["label"].as_str().unwrap_or_default()
+            ));
+            view
+        }
+        Acts::Steps(steps) => phase_view_of(steps),
+    }
+}
+
+/// The phase pill and label of a list of steps.
+fn phase_view_of(steps: &'static [&'static str]) -> Value {
+    let numbers: Vec<u8> = steps
+        .iter()
+        .filter_map(|step| adlc_signals::steps::phase(step))
+        .collect();
+    let (low, high) = (
+        numbers.iter().min().copied().unwrap_or_default(),
+        numbers.iter().max().copied().unwrap_or_default(),
+    );
+    let name = |n: u8| adlc_signals::steps::phase_name(n).unwrap_or_default();
+    if low == high {
+        json!({"short": format!("P{low}"), "label": format!("P{low} • {}", name(low)), "steps": steps})
+    } else {
+        json!({"short": format!("P{low}–P{high}"), "label": format!("P{low} • {} to P{high} • {}", name(low), name(high)), "steps": steps})
+    }
+}
+
+/// Whether a setting is experimental: it works, but its options and its effect may change in a
+/// later version. A view marks it.
+pub(crate) fn experimental(key: &str) -> bool {
+    matches!(key, "mutation.mode")
 }
 
 /// The setting keys, for shell completion.
@@ -581,55 +1240,154 @@ fn valid_text(key: &str, text: &str) -> bool {
     {
         return false;
     }
+    if matches!(
+        key,
+        "pullRequest.titleRule" | "branch.nameRule" | "commit.subjectRule"
+    ) {
+        return valid_rule_template(key, text);
+    }
     !matches!(key, "session.titleRule" | "task.nameRule")
-        || fill_session_rule(text, "", "", "", "").is_some()
+        || fill_session_rule(text, &SessionRuleValues::default()).is_some()
 }
 
-/// Fills a title rule. An empty rule turns the title off.
+/// Whether a session or task rule places tokens that make up the whole title.
+fn uses_title_tokens(rule: &str) -> bool {
+    ["{ticket-id}", "{phase}", "{wait}", "{pr}"]
+        .iter()
+        .any(|token| rule.contains(token))
+}
+
+/// Fills a title rule and says whether it is a full title template. An empty rule turns the
+/// title off.
 fn fill_label_rule(
     rule: &str,
     request: &str,
     repo: &Path,
     run: &str,
     ticket_title: impl FnOnce() -> std::io::Result<Option<String>>,
-) -> Option<String> {
+    tokens: &crate::session_title::TitleTokens,
+) -> Option<(String, bool)> {
     if rule.is_empty() {
         return None;
     }
+    let full = uses_title_tokens(rule);
     let repo = repo
         .file_name()
         .map(|name| name.to_string_lossy())
         .unwrap_or_default();
-    let label = if rule.contains("{label}") {
-        crate::session_title::request_label(request, ticket_title)
+    let needs_parts = rule.contains("{label}") || rule.contains("{ticket-id}");
+    let parts = if needs_parts {
+        crate::session_title::request_parts(request, ticket_title)
     } else {
-        String::new()
+        crate::session_title::RequestParts {
+            issue: String::new(),
+            title: String::new(),
+            label: String::new(),
+        }
+    };
+    let label = if rule.contains("{label}") {
+        if full { &parts.title } else { &parts.label }
+    } else {
+        ""
+    };
+    let ticket_id = if rule.contains("{ticket-id}") {
+        &parts.issue
+    } else {
+        ""
     };
     let request = if rule.contains("{request}") {
         scrub_title(first_title_line(request))
     } else {
         String::new()
     };
-    let title = fill_session_rule(rule, &label, &request, &repo, run)?;
-    Some(short_title(&title))
+    let spaced;
+    let rule = if full {
+        spaced = rule.replace("}{", "} {");
+        spaced.as_str()
+    } else {
+        rule
+    };
+    let values = SessionRuleValues {
+        label,
+        ticket_id,
+        phase: &tokens.phase,
+        wait: &tokens.wait,
+        pr: &tokens.pr,
+        request: &request,
+        repo: &repo,
+        run,
+    };
+    let title = fill_session_rule(rule, &values)?;
+    let title = if full {
+        squeeze_title_template(&title)
+    } else {
+        title
+    };
+    Some((short_title(&title), full))
 }
 
-fn fill_session_rule(
-    mut rule: &str,
-    label: &str,
-    request: &str,
-    repo: &str,
-    run: &str,
-) -> Option<String> {
+#[derive(Default)]
+struct SessionRuleValues<'a> {
+    label: &'a str,
+    ticket_id: &'a str,
+    phase: &'a str,
+    wait: &'a str,
+    pr: &'a str,
+    request: &'a str,
+    repo: &'a str,
+    run: &'a str,
+}
+
+/// Drops empty `[]` and `()` pairs, collapses spaces, and trims a full title template.
+fn squeeze_title_template(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut kept = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '[' || chars[i] == '(' {
+            let close = if chars[i] == '[' { ']' } else { ')' };
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == close {
+                i = j + 1;
+                continue;
+            }
+        }
+        kept.push(chars[i]);
+        i += 1;
+    }
+    let mut out = String::with_capacity(kept.len());
+    let mut space = false;
+    for ch in kept.chars() {
+        if ch == ' ' || ch == '\t' {
+            if !space {
+                out.push(' ');
+                space = true;
+            }
+        } else {
+            out.push(ch);
+            space = false;
+        }
+    }
+    out.trim().to_owned()
+}
+
+fn fill_session_rule(mut rule: &str, values: &SessionRuleValues<'_>) -> Option<String> {
     let mut title = String::new();
     while let Some(index) = rule.find(['{', '}']) {
         title.push_str(&rule[..index]);
         let (placeholder, rest) = rule[index..].split_once('}')?;
         title.push_str(match placeholder {
-            "{label" => label,
-            "{request" => request,
-            "{repo" => repo,
-            "{run" => run,
+            "{ticket-id" => values.ticket_id,
+            "{phase" => values.phase,
+            "{wait" => values.wait,
+            "{pr" => values.pr,
+            "{label" => values.label,
+            "{request" => values.request,
+            "{repo" => values.repo,
+            "{run" => values.run,
             _ => return None,
         });
         rule = rest;
@@ -643,7 +1401,7 @@ fn invalid(path: &Path, key: &str) -> Refusal {
         "settings-invalid",
         format!("Cannot read settings at {} ({key}).", path.display()),
         format!(
-            "Fix {} as a JSON object; use booleans for pullRequest.hold, pullRequest.draft, pullRequest.issueComment, planReview.team, approval.express and notify.waiting, reuse, new, ask or off for worktree.mode, off, complex, most or every for pullRequest.artifacts and planReview.diagram, update or keep for pullRequest.description, off, 5m, 10m, 30m or 1h for owner.away, high, medium or low for review.autofix, inherit, off or on for mutation.mode, default, close-calls or every-choice for questions.level, and off, strict, standard or autonomous for humanGates.level. Rules take one line of at most 200 characters with no control characters; the session title rule accepts only {{label}}, {{request}}, {{repo}} and {{run}} placeholders. Check {key}, then retry.",
+            "Fix {} as a JSON object; use booleans for pullRequest.hold, pullRequest.draft, pullRequest.issueComment, planReview.team, approval.express and notify.waiting, reuse, new, ask or off for worktree.mode, off, complex, most or every for pullRequest.artifacts and planReview.diagram, update or keep for pullRequest.description, off, 5m, 10m, 30m or 1h for owner.away, high, medium or low for review.autofix, off or on for mutation.mode, default, close-calls or every-choice for questions.level, and off, strict, standard or autonomous for humanGates.level. Rules take one line of at most 200 characters with no control characters; the session title rule accepts only {{ticket-id}}, {{phase}}, {{wait}}, {{pr}}, {{label}}, {{request}}, {{repo}} and {{run}} placeholders. Check {key}, then retry.",
             path.display()
         ),
     )
@@ -691,6 +1449,19 @@ fn read_sections(path: &Path, optional: bool, sections: &[&str]) -> Result<Value
     Ok(value)
 }
 fn selected(value: &Value, definition: &Definition, path: &Path) -> Result<Option<Value>, Refusal> {
+    let Some((section, raw)) = selected_raw(value, definition, path)? else {
+        return Ok(None);
+    };
+    let _ = section;
+    validate(raw, definition, path).map(Some)
+}
+
+/// The raw value of `definition` in `value`, with the legacy values that read as unset.
+fn selected_raw<'a>(
+    value: &'a Value,
+    definition: &Definition,
+    path: &Path,
+) -> Result<Option<(&'a str, &'a Value)>, Refusal> {
     let (section, field) = definition
         .key
         .split_once('.')
@@ -703,13 +1474,28 @@ fn selected(value: &Value, definition: &Definition, path: &Path) -> Result<Optio
     if definition.key == "pullRequest.description" && section.get(field) == Some(&json!("ask")) {
         return Ok(None);
     }
+    // A personal file from before `inherit` was removed reads as unset: the repository value
+    // or default applies.
+    if definition.key == "mutation.mode" && section.get(field) == Some(&json!("inherit")) {
+        return Ok(None);
+    }
     if !section.is_object() {
         return Err(invalid(path, definition.key));
     }
-    section
-        .get(field)
-        .map(|value| validate(value, definition, path))
-        .transpose()
+    Ok(section.get(field).map(|raw| (definition.key, raw)))
+}
+
+/// Reads a personal setting value. A bad value falls back to the default; a broken file
+/// structure still refuses with the path to fix.
+fn selected_personal(
+    value: &Value,
+    definition: &Definition,
+    path: &Path,
+) -> Result<Option<Value>, Refusal> {
+    let Some((_, raw)) = selected_raw(value, definition, path)? else {
+        return Ok(None);
+    };
+    Ok(validate(raw, definition, path).ok())
 }
 fn validate(value: &Value, definition: &Definition, path: &Path) -> Result<Value, Refusal> {
     let valid = if definition.is_text() {
@@ -922,8 +1708,16 @@ impl Settings {
         repo: &Path,
         run: &str,
         ticket_title: impl FnOnce() -> std::io::Result<Option<String>>,
-    ) -> Option<String> {
-        fill_label_rule(&self.session_title_rule, request, repo, run, ticket_title)
+        tokens: &crate::session_title::TitleTokens,
+    ) -> Option<(String, bool)> {
+        fill_label_rule(
+            &self.session_title_rule,
+            request,
+            repo,
+            run,
+            ticket_title,
+            tokens,
+        )
     }
 
     /// The label of the OpenChamber worktree task, by `task.nameRule`. `None` turns naming off.
@@ -933,8 +1727,16 @@ impl Settings {
         repo: &Path,
         run: &str,
         ticket_title: impl FnOnce() -> std::io::Result<Option<String>>,
-    ) -> Option<String> {
-        fill_label_rule(&self.task_name_rule, request, repo, run, ticket_title)
+        tokens: &crate::session_title::TitleTokens,
+    ) -> Option<(String, bool)> {
+        fill_label_rule(
+            &self.task_name_rule,
+            request,
+            repo,
+            run,
+            ticket_title,
+            tokens,
+        )
     }
     fn read_for_run(path: &Path, legacy_only: bool) -> Result<Self, Refusal> {
         let value = if legacy_only {
@@ -948,7 +1750,17 @@ impl Settings {
                 .iter()
                 .find(|d| d.key == key)
                 .expect("known setting");
-            Ok(selected(&value, definition, path)?.unwrap_or_else(|| definition.default.clone()))
+            let selected = selected_personal(&value, definition, path)?;
+            Ok(match selected {
+                Some(chosen)
+                    if empty_is_default(definition.key)
+                        && chosen.as_str().is_some_and(|text| text.trim().is_empty()) =>
+                {
+                    definition.default.clone()
+                }
+                Some(chosen) => chosen,
+                None => definition.default.clone(),
+            })
         };
         let boolean =
             |key| -> Result<bool, Refusal> { Ok(get(key)?.as_bool().expect("validated boolean")) };
@@ -1013,7 +1825,17 @@ impl Settings {
                         selected(&value, definition, path)?
                             .and_then(|value| value.as_str().and_then(Autofix::parse))
                     },
-                    mutation_mode: adlc_packs::config::MutationMode::parse(&text("mutation.mode")?),
+                    mutation_mode: {
+                        let definition = definitions
+                            .iter()
+                            .find(|d| d.key == "mutation.mode")
+                            .expect("known setting");
+                        selected(&value, definition, path)?.and_then(|value| {
+                            value
+                                .as_str()
+                                .and_then(adlc_packs::config::MutationMode::parse)
+                        })
+                    },
                     ..Self::default()
                 }
             }
@@ -1194,7 +2016,7 @@ pub(crate) fn run_artifacts(
 
 /// The plan diagram level of a run (contract §7.2, "Packet field: `planDiagram`"). An eval run
 /// is always `off`. Otherwise the level that `start` set for the run wins, then the personal
-/// value, then the run base's `planReview.diagram`, and the default is `off`.
+/// value, then the run base's `planReview.diagram`, and the default is `complex`.
 pub(crate) fn run_diagram(
     run: Option<ArtifactsLevel>,
     personal: Option<ArtifactsLevel>,
@@ -1211,7 +2033,7 @@ pub(crate) fn run_diagram(
         .map(repository_plan_review)
         .transpose()?
         .and_then(|review| review.diagram)
-        .unwrap_or_default())
+        .unwrap_or(ArtifactsLevel::Complex))
 }
 
 pub(crate) fn repository_plan_review(value: &Value) -> Result<PlanReview, Refusal> {
@@ -1404,22 +2226,21 @@ impl Context {
                 current = json!(level.as_str());
                 source = "repository";
             }
+            if definition.key == "mutation.mode"
+                && let Some(mode) = mutation
+            {
+                current = json!(mode.as_str());
+                source = "repository";
+            }
             if let Some(path) = &file
-                && let Some(value) = selected(&personal, &definition, path)?
+                && let Some(value) = selected_personal(&personal, &definition, path)?
+                && !(empty_is_default(definition.key)
+                    && value.as_str().is_some_and(|text| text.trim().is_empty()))
             {
                 current = value;
                 source = "personal";
             }
             let mut note = None;
-            if definition.key == "mutation.mode"
-                && current == "inherit"
-                && let Some(mode) = mutation
-            {
-                note = Some(format!(
-                    "Inherit uses mutation.mode {} from .adlc/config.json.",
-                    mode.as_str()
-                ));
-            }
             let mut lock_conflict = false;
             let key = definition.key;
             let locked_by = if let Some(value) = policy.get("lock").and_then(|lock| lock.get(key)) {
@@ -1508,6 +2329,19 @@ impl Context {
                 if resolved.definition.is_text() {
                     value["apply"] = apply(exe, resolved.definition.key, "<text>");
                 }
+                let (group, tags, examples) = presentation(resolved.definition.key);
+                value["group"] = json!(group);
+                value["tags"] = json!(tags);
+                value["examples"] = json!(examples);
+                value["experimental"] = json!(experimental(resolved.definition.key));
+                value["phase"] = phase_view(resolved.definition.key);
+                value["summary"] = json!(summary(resolved.definition.key));
+                let placeholders: Vec<_> = placeholders_for(resolved.definition.key)
+                    .iter()
+                    .map(|(token, hint)| json!({"token": token, "hint": hint}))
+                    .collect();
+                value["placeholders"] = json!(placeholders);
+                value["agentic"] = json!(text_is_agentic(resolved.definition.key));
                 value
             })
             .collect();
@@ -1559,7 +2393,11 @@ impl Context {
         if !options.is_empty() {
             questions["select"] = json!({"questions":[{"header":"Settings","question":"Which settings do you want to change?","multiple":true,"options":options}]});
         }
-        json!({"ok":true,"file":self.file,"settings":settings,"questions":questions,"humanGates":self.human_gates})
+        let groups: Vec<_> = GROUPS
+            .iter()
+            .map(|(id, title, keys)| json!({"id": id, "title": title, "keys": keys}))
+            .collect();
+        json!({"ok":true,"file":self.file,"groups":groups,"settings":settings,"questions":questions,"humanGates":self.human_gates})
     }
 }
 /// The one question about notifications at the first real `start` (contract §12,
@@ -1581,7 +2419,7 @@ pub(crate) fn notify_question() -> Option<Value> {
     }
     let exe = current_core().ok()?;
     Some(json!({
-        "question": "Notify you when a run waits for you or finishes?",
+        "question": "Notify you when a run finishes or stops abruptly?",
         "options": [
             {"label": "Yes", "apply": apply(&exe, "notify.waiting", "true")},
             {"label": "No", "apply": apply(&exe, "notify.waiting", "false")},
@@ -1667,6 +2505,9 @@ fn option_text(option: &OptionValue) -> String {
 }
 fn match_answer(definition: &Definition, answer: &str) -> Option<Value> {
     if definition.is_text() {
+        if empty_is_default(definition.key) && answer.trim().is_empty() {
+            return Some(definition.default.clone());
+        }
         return valid_text(definition.key, answer).then(|| json!(answer));
     }
     definition
@@ -1712,10 +2553,17 @@ pub fn set(cwd: &Path, key: &str, answer: &str) -> Result<Value, Refusal> {
         })?;
     let value = match_answer(&definition, answer).ok_or_else(|| {
         if definition.is_text() {
-            let placeholders = if matches!(key, "session.titleRule" | "task.nameRule") {
-                " Use only {label}, {request}, {repo} and {run} as placeholders."
-            } else {
-                ""
+            let placeholders = match key {
+                "session.titleRule" | "task.nameRule" => {
+                    " Use only {ticket-id}, {phase}, {wait}, {pr}, {label}, {request}, {repo} and {run} as placeholders."
+                }
+                "branch.nameRule" => {
+                    " Use only {git-username}, {whoami}, {ticket-id} and {title-N} as placeholders."
+                }
+                "pullRequest.titleRule" | "commit.subjectRule" => {
+                    " Use only {type}, {scope}, {emoji}, {ticket-id} and {title-N} as placeholders."
+                }
+                _ => "",
             };
             return Refusal::new(
                 "setting-value",
@@ -1778,7 +2626,7 @@ pub fn set(cwd: &Path, key: &str, answer: &str) -> Result<Value, Refusal> {
     };
     let (section, field) = key.split_once('.').expect("setting has section");
     let personal = read_object(&file, true)?;
-    if selected(&personal, &definition, &file)?.as_ref() == Some(&value) {
+    if selected_personal(&personal, &definition, &file)?.as_ref() == Some(&value) {
         return Ok(json!({"ok":true,"key":key,"from":value,"to":value,"unchanged":true}));
     }
     let mut object: Ordered = serde_json::from_str(original.as_deref().unwrap_or("{}"))
@@ -1805,6 +2653,84 @@ pub fn set(cwd: &Path, key: &str, answer: &str) -> Result<Value, Refusal> {
         "settings-invalid", format!("Cannot write {} ({key}).", file.display()),
         format!("Check that {} is a regular file, check its folder permissions and review any concurrent edits, then retry setting {key}.", file.display())))?;
     Ok(json!({"ok":true,"key":key,"from":resolved.current,"to":value}))
+}
+
+/// Removes `key` from the personal settings file, so its default applies again (the
+/// repository's value first, where the setting has one). A key that the file does not hold is
+/// unchanged. A setting that organisation policy locks to a value other than its default is
+/// refused.
+pub fn unset(cwd: &Path, key: &str) -> Result<Value, Refusal> {
+    if !definitions().iter().any(|definition| definition.key == key) {
+        return Err(Refusal::new(
+            "setting-unknown",
+            format!("Unknown setting: {key}."),
+            format!("Use one of {}, then retry.", known_keys()),
+        ));
+    }
+    let context = Context::load(cwd)?;
+    let resolved = context
+        .values
+        .iter()
+        .find(|resolved| resolved.definition.key == key)
+        .expect("known setting");
+    // A lock allows the unset only when the default is the locked value, as `set` accepts the
+    // locked value itself.
+    if let Some(file) = resolved
+        .locked_by
+        .as_ref()
+        .filter(|_| resolved.definition.default != resolved.current)
+    {
+        return Err(Refusal::new(
+            "setting-locked",
+            format!(
+                "{key} is locked by organisation policy at {}.",
+                file.display()
+            ),
+            format!(
+                "Ask the organisation policy owner to change {key} in {}, then retry.",
+                file.display()
+            ),
+        ));
+    }
+    let file = context.file.filter(|file| file.is_absolute()).ok_or_else(|| Refusal::new("settings-invalid", "No writable personal settings path.",
+        "Unset ADLC_NEXT_SETTINGS if it is empty, or set it to an absolute file path; otherwise set your home folder, then retry."))?;
+    let file = match fs::symlink_metadata(&file) {
+        Ok(metadata) if metadata.is_symlink() => file.canonicalize()
+            .ok().filter(|target| target.is_file()).ok_or_else(|| Refusal::new(
+                "settings-invalid", format!("Cannot write personal settings through {}.", file.display()),
+                "Point the settings symlink at an existing regular file, or replace it with a regular file, then retry."))?,
+        _ => file,
+    };
+    let unchanged = json!({"ok":true,"key":key,"unset":true,"unchanged":true});
+    let original = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(unchanged),
+        Err(_) => return Err(invalid(&file, key)),
+    };
+    let (section, field) = key.split_once('.').expect("setting has section");
+    let mut object: Ordered = serde_json::from_str(&original).map_err(|_| invalid(&file, key))?;
+    let Some(index) = object.0.iter().position(|(name, _)| name == section) else {
+        return Ok(unchanged);
+    };
+    let mut fields: Ordered =
+        serde_json::from_str(object.0[index].1.get()).map_err(|_| invalid(&file, key))?;
+    let before = fields.0.len();
+    fields.0.retain(|(name, _)| name != field);
+    if fields.0.len() == before {
+        return Ok(unchanged);
+    }
+    if fields.0.is_empty() {
+        object.0.remove(index);
+    } else {
+        object.0[index].1 =
+            RawValue::from_string(serde_json::to_string(&fields).expect("JSON object"))
+                .expect("JSON object");
+    }
+    let text = serde_json::to_string_pretty(&object).expect("JSON object") + "\n";
+    atomic_write(&file, Some(&original), text.as_bytes()).map_err(|_| Refusal::new(
+        "settings-invalid", format!("Cannot write {} ({key}).", file.display()),
+        format!("Check that {} is a regular file, check its folder permissions and review any concurrent edits, then retry unsetting {key}.", file.display())))?;
+    Ok(json!({"ok":true,"key":key,"from":resolved.current,"unset":true}))
 }
 
 /// The `harnesses` object of the personal settings file: the harnesses that `setup` connected,

@@ -19,6 +19,19 @@
     sheet: null,
     chats: new Map(),
     unclamped: new Set(),
+    page: 'runs',
+    settingsTab: 'you',
+    settingsRepo: null,
+    settingsData: null,
+    settingsError: null,
+    repoSettings: new Map(),
+    sopen: new Set(),
+    sdraft: new Map(),
+    scaret: new Map(),
+    serrors: new Map(),
+    sconfirm: null,
+    schanged: false,
+    sq: '',
     conn: 'connecting',
   };
 
@@ -40,6 +53,37 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // Replace a region's HTML without stealing focus or typed text from a field inside it.
+  const setHTML = (el, html) => {
+    if (!el) return;
+    const active = document.activeElement;
+    const keep = active && el.contains(active) && active.matches && active.matches('input, textarea, select');
+    const id = keep ? active.id : '';
+    const field = keep ? {
+      value: active.value,
+      start: active.selectionStart,
+      end: active.selectionEnd,
+    } : null;
+    el.innerHTML = html;
+    if (!id) return;
+    const again = document.getElementById(id);
+    if (!again || !el.contains(again)) return;
+    if (field && again.matches('input, textarea, select')) {
+      const textField = again.tagName !== 'SELECT' && !['checkbox', 'radio'].includes(again.type);
+      if (textField && again.value !== field.value) {
+        again.value = field.value;
+        if (again.id === 'say' || again.id === 'bar-input') {
+          again.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+      again.focus();
+      if (field.start != null && textField && again.setSelectionRange) {
+        try { again.setSelectionRange(field.start, field.end); } catch (_) { /* not a text field */ }
+      }
+    } else {
+      again.focus();
+    }
+  };
   const ago = (at) => {
     if (!at) return '';
     const s = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -51,12 +95,13 @@
   const I = {
     plus: '<path d="M8 3v10M3 8h10"/>',
     search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
-    list: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>',
+    list: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke-width="1.8"/>',
     hand: '<path d="M5 8V4.5a1 1 0 0 1 2 0V7M7 7V3.5a1 1 0 0 1 2 0V7M9 7V4.5a1 1 0 0 1 2 0V9c0 2.5-1.5 4.5-4 4.5-2 0-3-1-4-3L2 8.5a1 1 0 0 1 1.7-1L5 9"/>',
     play: '<path d="M5 3.5v9l7-4.5-7-4.5Z"/>',
     pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
     check: '<path d="m3 8.5 3 3 7-7"/>',
-    repo: '<path d="M4 2.5h8v11l-4-2.5-4 2.5v-11Z"/>',
+    repo: '<path d="M2.5 4.5a1 1 0 0 1 1-1h3.2l1.5 1.5h4.3a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7.5Z"/>',
+    user: '<circle cx="8" cy="5" r="2.5"/><path d="M2.8 13.2c.5-2.3 2.5-3.7 5.2-3.7s4.7 1.4 5.2 3.7"/>',
     stop: '<rect x="4" y="4" width="8" height="8" rx="1.5"/>',
     trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>',
     msg: '<path d="M3 3.5h10v7H7l-3 2.5v-2.5H3v-7Z"/>',
@@ -68,10 +113,13 @@
     bulb: '<path d="M6 12h4M6.5 14h3M8 2a4 4 0 0 0-2.4 7.2c.5.4.9 1 .9 1.6V11h3v-.2c0-.6.4-1.2.9-1.6A4 4 0 0 0 8 2Z"/>',
     close: '<path d="M4 4l8 8M12 4l-8 8"/>',
     history: '<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5M8 5v3l2 1.5"/>',
-    board: '<rect x="2" y="3" width="3.5" height="10" rx="1"/><rect x="6.25" y="3" width="3.5" height="7" rx="1"/><rect x="10.5" y="3" width="3.5" height="5" rx="1"/>',
+    board: '<rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/><rect x="9" y="9" width="4.75" height="4.75" rx="1" fill="currentColor" stroke="none"/>',
     back: '<path d="M10 3 5 8l5 5"/>',
     send: '<path d="M3 8h10M9 4l4 4-4 4"/>',
     chevron: '<path d="m4 6 4 4 4-4"/>',
+    gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/>',
+    reset: '<path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5v2.8h2.8"/>',
+    lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
     sun: '<circle cx="8" cy="8" r="2.7"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>',
     moon: '<path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5Z"/>',
     auto: '<circle cx="8" cy="8" r="5"/><path d="M8 3a5 5 0 0 0 0 10Z" fill="currentColor" stroke="none"/>',
@@ -162,14 +210,23 @@
   }
   function urlFor(state) {
     const params = new URLSearchParams();
+    if (state.page === 'settings') {
+      if (state.q) params.set('q', state.q);
+      if (state.changed) params.set('changed', '1');
+      const text = params.toString();
+      const path = state.settingsRepo ? `/settings/repository/${encodeURIComponent(repoKey(state.settingsRepo))}` : '/settings/you';
+      return `${path}${text ? `?${text}` : ''}`;
+    }
     if (state.nav && state.nav !== 'all') params.set('view', state.nav);
     if (state.repo) params.set('repo', repoKey(state.repo));
     if (state.q) params.set('q', state.q);
     if (state.run) params.set('run', state.run);
     const text = params.toString();
-    return `${location.pathname}${text ? `?${text}` : ''}`;
+    return `/${text ? `?${text}` : ''}`;
   }
-  const here = () => urlFor({ nav: S.nav, repo: S.repo, q: S.q, run: S.drawer });
+  const here = () => (S.page === 'settings'
+    ? urlFor({ page: 'settings', settingsRepo: S.settingsTab === 'repo' ? S.settingsRepo : null, q: S.sq, changed: S.schanged })
+    : urlFor({ nav: S.nav, repo: S.repo, q: S.q, run: S.drawer }));
   function writeUrl(push) {
     const url = here();
     if (url === location.pathname + location.search) return;
@@ -177,6 +234,17 @@
   }
   function readUrl() {
     const params = new URLSearchParams(location.search);
+    // /settings/you and /settings/repository/<name> are the settings pages.
+    const parts = location.pathname.split('/').filter(Boolean);
+    if (parts[0] === 'settings') {
+      S.page = 'settings';
+      S.settingsTab = parts[1] === 'repository' ? 'repo' : 'you';
+      S.wantSettingsRepo = parts[1] === 'repository' && parts[2] ? decodeURIComponent(parts[2]) : null;
+      S.sq = params.get('q') || '';
+      S.schanged = params.get('changed') === '1';
+    } else {
+      S.page = 'runs';
+    }
     const view = params.get('view');
     S.nav = VIEWS.includes(view) ? view : 'all';
     // The name resolves to a folder once the snapshot names the repositories.
@@ -246,8 +314,11 @@
       try {
         const response = await api('/api/events');
         if (!response.ok || !response.body) throw new Error('no stream');
+        const wasOff = S.conn === 'off';
         S.conn = 'live';
         drawConn();
+        // After a server restart, re-read settings even when settingsVersion resets to 0.
+        if (wasOff && S.settingsData) loadSettings(false);
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -279,6 +350,17 @@
     S.snap = snap;
     if (S.pendingAll != null && snap.all === S.pendingAll) { S.pendingAll = null; say(null); }
     if (S.wantRepo) { S.repo = repoFromKey(S.wantRepo); S.wantRepo = null; writeUrl(false); }
+    if (S.page === 'settings' && S.settingsTab === 'repo' && !S.settingsRepo) {
+      const usable = (snap.repos || []).filter((r) => r.found && !r.temporary);
+      S.settingsRepo = (S.wantSettingsRepo && repoFromKey(S.wantSettingsRepo)) || (usable[0] || {}).commonDir || null;
+      S.wantSettingsRepo = null;
+      writeUrl(false);
+    }
+    if (snap.settingsVersion !== S.settingsVersion) {
+      const first = S.settingsVersion == null;
+      S.settingsVersion = snap.settingsVersion;
+      if (!first || S.page === 'settings') loadSettings(!first);
+    }
     // A repository without runs sends the owner back to all runs, also from an old address.
     if (S.repo && !runs().some((r) => r.commonDir === S.repo)) { S.repo = null; writeUrl(false); }
     if (S.nav !== 'all' && !runs().some((r) => groupOf(r).id === S.nav)) { S.nav = 'all'; writeUrl(false); }
@@ -441,7 +523,12 @@
       <div id="drawer-root"></div>
       <div id="sheet-root"></div>`;
     $('#q').value = S.q;
-    $('#q').addEventListener('input', (e) => { S.q = e.target.value; writeUrl(false); drawView(); drawSide(); });
+    $('#q').addEventListener('input', (e) => {
+      if (S.page === 'settings') S.sq = e.target.value; else S.q = e.target.value;
+      writeUrl(false);
+      drawView();
+      drawSide();
+    });
   }
 
   function draw() {
@@ -499,12 +586,12 @@
     const c = counts();
     const nav = (id, icon, label) => (id !== 'all' && !c[id]
       ? `<span class="nav off" aria-disabled="true">${ic(icon)}${label}<span class="ct">0</span></span>`
-      : `<a class="nav${S.nav === id && !S.repo ? ' on' : ''}" data-nav="${id}" href="${esc(urlFor({ nav: id }))}">${ic(icon)}${label}<span class="ct">${c[id] ?? ''}</span></a>`);
+      : `<a class="nav${S.page !== 'settings' && S.nav === id && !S.repo ? ' on' : ''}" data-nav="${id}" href="${esc(urlFor({ nav: id }))}">${ic(icon)}${label}<span class="ct">${c[id] ?? ''}</span></a>`);
     const logo = S.snap.logo === 'custom' ? '<img src="/logo" alt="">' : S.snap.logo === 'none' ? '' : LOGO;
     const repos = (S.snap.repos || []).filter((r) => r.found && !r.temporary);
     const hidden = S.snap.hidden || {};
     const older = (hidden.done || 0) + (hidden.stopped || 0) + (hidden.abandoned || 0);
-    side.innerHTML = `
+    setHTML(side, `
       <div class="logo">${logo}<span>ADLC</span></div>
       <button class="pill pri" data-act="new" ${newAttrs()} style="align-self:flex-start;margin:0 0 16px">New request ${ic('plus')}</button>
       ${nav('all', 'list', 'All runs')}
@@ -512,17 +599,19 @@
       ${repos.length > 1 ? `<div class="lab">Repositories</div>${repos.map((r) => (() => {
         const count = runs().filter((x) => x.commonDir === r.commonDir).length;
         return count
-          ? `<a class="nav${S.repo === r.commonDir ? ' on' : ''}" data-repo="${esc(r.commonDir)}" href="${esc(urlFor({ repo: r.commonDir }))}">${ic('repo')}${esc(r.name)}<span class="ct">${count}</span></a>`
+          ? `<a class="nav${S.page !== 'settings' && S.repo === r.commonDir ? ' on' : ''}" data-repo="${esc(r.commonDir)}" href="${esc(urlFor({ repo: r.commonDir }))}">${ic('repo')}${esc(r.name)}<span class="ct">${count}</span></a>`
           : `<span class="nav off" aria-disabled="true">${ic('repo')}${esc(r.name)}<span class="ct">0</span></span>`;
       })()).join('')}` : ''}
       <div class="foot">
         <div class="nav" data-act="older">${ic('history')}${S.snap.all ? 'Hide older runs' : `Show older runs${older ? ` <span class="ct">${older}</span>` : ''}`}</div>
-      </div>`;
+        <a class="nav${S.page === 'settings' ? ' on' : ''}" data-page="settings" href="/settings/you">${ic('gear')}Settings</a>
+      </div>`);
   }
 
   function drawChips() {
     const el = $('#chips');
     if (!el || !S.snap) return;
+    if (S.page === 'settings') { el.innerHTML = ''; return; }
     const c = counts();
     el.innerHTML = [['all', 'All'], ...GROUPS.filter((g) => g.id !== 'abandoned' || c.abandoned).map((g) => [g.id, g.name])]
       .map(([id, label]) => `<button data-nav="${id}" aria-pressed="${S.nav === id}" ${id !== 'all' && !c[id] ? 'disabled' : ''}>${label} ${c[id]}</button>`).join('');
@@ -577,11 +666,25 @@
   function drawView() {
     const el = $('#view');
     if (!el || !S.snap) return;
+    const q = $('#q');
+    if (q) {
+      q.placeholder = S.page === 'settings' ? 'Search settings, like diagram or approval' : 'Search runs, repositories and branches';
+      const want = S.page === 'settings' ? S.sq : S.q;
+      if (q.value !== want && document.activeElement !== q) q.value = want;
+    }
+    if (S.page === 'settings') {
+      const html = settingsView();
+      if (html !== S.lastView) {
+        S.lastView = html;
+        setHTML(el, html);
+      }
+      return;
+    }
     const list = visible();
-    const navName = S.repo ? ((S.snap.repos || []).find((r) => r.commonDir === S.repo) || {}).name : S.nav === 'all' ? (S.view === 'board' ? 'Board' : 'Runs') : (GROUPS.find((g) => g.id === S.nav) || {}).name;
+    const navName = S.repo ? ((S.snap.repos || []).find((r) => r.commonDir === S.repo) || {}).name : S.nav === 'all' ? 'Runs' : (GROUPS.find((g) => g.id === S.nav) || {}).name;
     const selected = runs().filter((r) => S.sel.has(r.run));
     let html = `<div class="hd"><div class="grow"><h1 class="title">${esc(navName || 'Runs')}</h1><div class="sub">${list.length === runs().length ? plural(list.length, 'run', 'runs') : `${list.length} of ${runs().length} runs`}</div></div>
-      <div class="seg" role="group" aria-label="View"><button data-viewmode="list" aria-pressed="${S.view === 'list'}">List</button><button data-viewmode="board" aria-pressed="${S.view === 'board'}">Board</button></div></div>`;
+      <div class="seg" role="group" aria-label="View"><button data-viewmode="list" aria-pressed="${S.view === 'list'}">${ic('list')}List</button><button data-viewmode="board" aria-pressed="${S.view === 'board'}">${ic('board')}Board</button></div></div>`;
     if (selected.length) {
       html += `<div class="selbar">${selected.length} selected<span class="spacer"></span>${actionButtons(selected, { counts: true, dark: true })}<button class="pill sm" data-act="clear" title="Clear (Esc)">${ic('close')}</button></div>`;
     }
@@ -595,11 +698,11 @@
     }
     if (html === S.lastView) return;
     // A redraw keeps where the owner scrolled: the board sideways, and each column.
-    const board = el.querySelector('.board');
-    const left = board ? board.scrollLeft : 0;
+    const shown = el.querySelector('.board');
+    const left = shown ? shown.scrollLeft : 0;
     const cols = [...el.querySelectorAll('.col')].map((col) => col.scrollTop);
     S.lastView = html;
-    el.innerHTML = html;
+    setHTML(el, html);
     const fresh = el.querySelector('.board');
     if (fresh) fresh.scrollLeft = left;
     el.querySelectorAll('.col').forEach((col, i) => { if (cols[i]) col.scrollTop = cols[i]; });
@@ -679,10 +782,16 @@
   }
 
   function board(list) {
-    return `<div class="board">${GROUPS.filter((g) => g.id !== 'abandoned' || list.some((r) => groupOf(r).id === 'abandoned')).map((g) => {
-      const rows = list.filter((r) => groupOf(r).id === g.id);
-      return `<div class="col"><h3>${g.name}<span>${rows.length}</span></h3>${rows.map(card).join('') || '<div class="nothing">Nothing here</div>'}</div>`;
-    }).join('')}</div>`;
+    const columns = GROUPS
+      .filter((g) => g.id !== 'abandoned' || list.some((r) => groupOf(r).id === 'abandoned'))
+      .map((g) => ({ g, rows: list.filter((r) => groupOf(r).id === g.id) }));
+    const cols = columns.filter((c) => c.rows.length)
+      .map(({ g, rows }) => `<div class="col"><h3>${g.name}<span>${rows.length}</span></h3>${rows.map(card).join('')}</div>`).join('');
+    const hidden = columns.filter((c) => !c.rows.length);
+    const hiddenPanel = hidden.length
+      ? `<aside class="hidden-cols"><details open><summary>Hidden columns</summary>${hidden.map(({ g }) => `<div class="hcol"><span class="hico">${ic(g.icon)}</span><span class="hname">${g.name}</span><span class="hcount">0</span></div>`).join('')}</details></aside>`
+      : '';
+    return `<div class="board-row"><div class="board">${cols}</div>${hiddenPanel}</div>`;
   }
 
   function card(run) {
@@ -707,7 +816,7 @@
     const preview = document.querySelector(`.chat-preview[data-chat="${CSS.escape(id)}"]`);
     const run = byId(id);
     if (preview && run) {
-      preview.innerHTML = previewMessages(run);
+      setHTML(preview, previewMessages(run));
       fixClamps(preview);
     }
     if (S.drawer === id) drawThread();
@@ -756,7 +865,7 @@
     if (!run || !head) return;
     const chat = chatOf(run.run);
     const narrow = matchMedia('(max-width: 760px)').matches;
-    head.innerHTML = `<div class="r">
+    setHTML(head, `<div class="r">
         ${narrow ? `<button class="ib ghost" data-act="close-drawer" aria-label="Back">${ic('back')}</button>` : ''}
         <div style="flex:1;min-width:0">${badge(run)}<h2>${esc(name(run))}</h2>
           <div class="sub">${esc([run.repo, run.branch, run.phaseName, run.runTime, run.harness === 'claude-code' ? 'Claude Code' : 'OpenCode'].filter(Boolean).join(' · '))}</div></div>
@@ -764,13 +873,13 @@
         ${narrow ? `<button class="ib ghost" data-act="sheet" aria-label="Actions">${ic('more')}</button>` : `<button class="ib" data-act="close-drawer" aria-label="Close">${ic('close')}</button>`}
       </div>
       <div class="models">${models(chat)}</div>
-      ${narrow ? '' : `<div class="acts">${openButtons(run)}${actionButtons([run])}</div>`}`;
+      ${narrow ? '' : `<div class="acts">${openButtons(run)}${actionButtons([run])}</div>`}`);
     const composer = $('#composer');
     if (composer && composer.dataset.run !== run.run + String(run.canMessage)) {
       composer.dataset.run = run.run + String(run.canMessage);
-      composer.innerHTML = run.canMessage
+      setHTML(composer, run.canMessage
         ? `<div class="comp"><textarea id="say" rows="1" placeholder="Message the agent"></textarea><button class="pill pri" data-act="send" disabled>${ic('send')}Send</button></div><div class="foot-note">Enter sends · Shift+Enter adds a line</div>`
-        : run.messageSkip ? `<div class="foot-note" style="padding-top:10px">${esc(cap(run.messageSkip.replace(/^#\d+ /, 'This run ')))}.</div>` : '';
+        : run.messageSkip ? `<div class="foot-note" style="padding-top:10px">${esc(cap(run.messageSkip.replace(/^#\d+ /, 'This run ')))}.</div>` : '');
     }
     drawThread();
   }
@@ -811,7 +920,7 @@
     }
     const last = chat.messages[chat.messages.length - 1];
     if (run.marker === 'work' && (!last || last.speaker === 'you' || last.working)) html += '<div class="typing"><span class="mk work"></span>Agent is working</div>';
-    thread.innerHTML = html;
+    setHTML(thread, html);
     thread.dataset.drawn = '1';
     if (first || atBottom) thread.scrollTop = thread.scrollHeight;
   }
@@ -981,6 +1090,10 @@
 
   // ---------- confirmation and input bars ----------
   function setBar(bar) {
+    const active = document.activeElement;
+    const typed = active && active.id === 'bar-input'
+      ? { value: active.value, start: active.selectionStart, end: active.selectionEnd }
+      : null;
     S.bar = bar;
     for (const id of ['#bar', '#dbar']) { const other = $(id); if (other) other.innerHTML = ''; }
     const el = S.drawer && $('#dbar') ? $('#dbar') : $('#bar');
@@ -1009,7 +1122,13 @@
       // The field grows with its text: Shift+Enter adds a line, Enter sends.
       const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 240)}px`; };
       input.addEventListener('input', () => { go.disabled = !input.value.trim(); grow(); });
-      input.focus();
+      if (typed) {
+        input.value = typed.value;
+        go.disabled = !input.value.trim();
+        grow();
+        input.focus();
+        try { input.setSelectionRange(typed.start, typed.end); } catch (_) { /* not a text field */ }
+      } else input.focus();
     }
     else el.querySelector('[data-act="yes"]')?.focus();
   }
@@ -1155,6 +1274,464 @@
     if (link && link.getAttribute('href') !== href) link.setAttribute('href', href);
   }
 
+  // ---------- settings: your choices and, read-only, the repository's ----------
+  // Cards open in place; no setting has a page of its own. The core gives each setting its
+  // group, hidden search words and examples, and it saves every change.
+  // The line under a value keeps its place when it says nothing, so values never move.
+  const SDEF_GAP = '<span class="sdef-gap" aria-hidden="true"></span>';
+  const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const splitTitle = (title) => {
+    const at = String(title).indexOf(' ');
+    const first = at > 0 ? title.slice(0, at) : '';
+    return /[A-Za-z0-9]/.test(first) ? ['', title] : [first, title.slice(at + 1)];
+  };
+  async function loadSettings(fromElsewhere) {
+    const before = S.settingsData;
+    try {
+      const data = await apiJson('/api/settings');
+      if (data && data.ok) { S.settingsData = data; S.settingsError = null; }
+      else if (data && data.refusal) S.settingsError = `${data.refusal.message} ${data.refusal.next || ''}`.trim();
+      else if (!S.settingsData) S.settingsError = 'Cannot load your settings.';
+    } catch (_) {
+      if (!S.settingsData) S.settingsError = 'Cannot load your settings. Check that adlc-next dashboard still runs.';
+      drawView();
+      return;
+    }
+    if (S.settingsTab === 'repo' && S.settingsRepo) loadRepoSettings(S.settingsRepo);
+    // A change that came from outside the page, for a card that is open, gets a short note.
+    if (fromElsewhere && before && S.page === 'settings') {
+      const changed = (S.settingsData.settings || []).filter((x) => {
+        const old = (before.settings || []).find((y) => y.key === x.key);
+        return old && !sameValue(old.current, x.current) && S.sopen.has(x.key) && S.justSet !== x.key;
+      });
+      if (changed.length) say(`Changed elsewhere, updated: ${changed.map((x) => splitTitle(x.title)[1]).join(', ')}.`);
+    }
+    S.justSet = null;
+    drawView();
+  }
+  async function loadRepoSettings(dir) {
+    try {
+      const data = await apiJson(`/api/settings/repository?repo=${encodeURIComponent(dir)}`);
+      S.repoSettings.set(dir, data);
+    } catch (_) { /* the page keeps the last view */ }
+    drawView();
+  }
+  async function saveSetting(key, value) {
+    S.justSet = key;
+    const isText = ((S.settingsData || {}).settings || []).some((y) => y.key === key && !(y.options || []).length);
+    try {
+      const reply = await apiJson('/api/settings', { method: 'POST', body: { key, value } });
+      if (reply.settings && reply.settings.ok) S.settingsData = reply.settings;
+      if (reply.ok) { S.sdraft.delete(key); S.serrors.delete(key); say(null); }
+      else if (isText) S.serrors.set(key, `${reply.result.message} ${reply.result.next || ''}`.trim());
+      else say(`${reply.result.message} ${reply.result.next || ''}`, true);
+    } catch (_) {
+      const message = 'The setting did not reach the dashboard. Check that adlc-next dashboard still runs.';
+      if (isText) S.serrors.set(key, message); else say(message, true);
+    }
+    drawView();
+  }
+  function saveText(key) {
+    const box = document.getElementById(`stext-${key}`);
+    if (!box || box.disabled) return;
+    const x = ((S.settingsData || {}).settings || []).find((y) => y.key === key);
+    if (x && isTemplateSetting(x) && templateProblem(x, box.value)) return;
+    if (x && box.value === x.current) return;
+    saveSetting(key, box.value);
+  }
+  function settingMatches(x, groupTitle) {
+    if (!S.sq) return true;
+    const hay = `${x.title} ${x.meaning} ${x.summary || ''} ${x.key} ${(x.tags || []).join(' ')} ${groupTitle}${x.experimental ? ' experimental beta' : ''}${x.phase ? ` ${x.phase.short} ${x.phase.label}` : ''}`.toLowerCase();
+    return S.sq.toLowerCase().split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
+  }
+  // An experimental setting works, but its options and effect may change in a later version.
+  const expBadge = (x) => (x.experimental ? ' <span class="badge b-exp" title="Experimental: it may change in a later version">Experimental</span>' : '');
+  const EXP_NOTE = '<div class="sexp">🐢 <span><b>Experimental.</b> This is currently slower than it should be.</span></div>';
+  // A template setting has placeholders the core gives. A click inserts one at the cursor.
+  const placeholdersOf = (x) => x.placeholders || [];
+  const isTemplateSetting = (x) => placeholdersOf(x).length > 0;
+  const PREVIEW_SAMPLES = {
+    '{label}': 'Export rows',
+    '{request}': 'Export the report rows',
+    '{repo}': 'widgets',
+    '{run}': 'T-01ABC',
+    '{git-username}': 'rebelliard',
+    '{whoami}': 'rafael',
+    '{ticket-id}': 'LIT-1234',
+    '{type}': 'feat',
+    '{scope}': 'dashboard',
+    '{emoji}': '✨',
+  };
+  function previewValue(x, value) {
+    const title = 'add a filter for closed runs on the dashboard page and remember the chosen status across reloads in the runs panel';
+    const branch = x.key === 'branch.nameRule';
+    // The agent devises a title that fits the cap; it does not cut a word in half.
+    // Branch names use lowercase kebab-case.
+    const capped = (n) => {
+      let out = '';
+      const sep = branch ? '-' : ' ';
+      for (const word of title.split(' ')) {
+        const next = out ? `${out}${sep}${word}` : word;
+        if (next.length > n) break;
+        out = next;
+      }
+      return out || title.slice(0, n);
+    };
+    let out = value.replace(/\{title-(\d+)\}/g, (_, n) => capped(Number(n)));
+    if (branch) {
+      // Lowercase the branch name and use dashes, but keep the ticket id's case.
+      out = out.toLowerCase().replace(/\s+/g, '-');
+      for (const [token, sample] of Object.entries(PREVIEW_SAMPLES)) out = out.split(token).join(sample);
+      return out;
+    }
+    if (x.key === 'session.titleRule' || x.key === 'task.nameRule') {
+      const full = /\{(ticket-id|phase|wait|pr)\}/.test(value);
+      const samples = Object.assign({}, PREVIEW_SAMPLES, {
+        '{ticket-id}': '#242',
+        '{phase}': 'P4 Build',
+        '{wait}': '⏳',
+        '{pr}': '#470',
+      });
+      if (full) {
+        out = out.replace(/\}\{/g, '} {');
+        for (const [token, sample] of Object.entries(samples)) out = out.split(token).join(sample);
+        return out.replace(/\[\s*\]|\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').trim();
+      }
+      for (const [token, sample] of Object.entries(samples)) out = out.split(token).join(sample);
+      return `#242 · P4 Build · ${out}`;
+    }
+    for (const [token, sample] of Object.entries(PREVIEW_SAMPLES)) out = out.split(token).join(sample);
+    return out;
+  }
+  function templateProblem(x, value) {
+    const allowed = placeholdersOf(x).map((p) => p.token);
+    const titleAllowed = allowed.some((token) => token.startsWith('{title-'));
+    let rest = value;
+    for (;;) {
+      const at = rest.search(/[{}]/);
+      if (at < 0) return '';
+      const end = rest.indexOf('}', at);
+      if (end < 0) return `Unclosed placeholder ${rest.slice(at)}.`;
+      const token = rest.slice(at, end + 1);
+      const title = titleAllowed && /^\{title-\d+\}$/.test(token) && (() => {
+        const n = Number(token.slice(7, -1));
+        return n >= 1 && n <= 200;
+      })();
+      if (!allowed.includes(token) && !title) return `Unknown placeholder ${token}.`;
+      rest = rest.slice(end + 1);
+    }
+  }
+  function personalCard(x) {
+    const [emoji, title] = splitTitle(x.title);
+    const isText = !(x.options || []).length;
+    const set = x.source === 'personal';
+    const locked = !!x.lockedBy;
+    const isDefault = sameValue(x.current, x.default);
+    const optionOf = (value) => (x.options || []).find((o) => sameValue(o.value, value));
+    // A leading dot meter (●○○) reads as a meter after the option name in the card header.
+    const meterRight = (label) => {
+      const m = String(label || '').match(/^([●○]+)\s*(.*)$/);
+      return m ? `${m[2]} ${m[1]}` : (label || '');
+    };
+    const currentOption = optionOf(x.current) || {};
+    const shown = isText ? (x.current === '' ? '(empty)' : x.current) : meterRight(currentOption.label) || String(x.current);
+    const badge = locked ? `<span class="badge b-lock">${ic('lock')}Locked by policy</span>`
+      : !set || isDefault ? '<span class="badge b-def">Default</span>'
+        : '';
+    const defaultText = isText ? (x.default === '' ? '(empty)' : x.default) : meterRight((optionOf(x.default) || {}).label);
+    const reset = set && !locked
+      ? `<button class="ib sreset" data-sreset="${esc(x.key)}" title="${isDefault ? 'Clear: it is the default anyway' : `Reset to default (${esc(defaultText)})`}" aria-label="Reset ${esc(title)} to its default">${ic('reset')}</button>`
+      : '<span class="sreset-gap"></span>';
+    const open = S.sopen.has(x.key);
+    let body = '';
+    if (isText) {
+      const draft = S.sdraft.has(x.key) ? S.sdraft.get(x.key) : x.current;
+      const template = isTemplateSetting(x);
+      const problem = template && !locked ? templateProblem(x, draft) : '';
+      const error = locked ? '' : (problem || S.serrors.get(x.key) || '');
+      const preview = template ? previewValue(x, draft || x.default || '') : '';
+      body = `<div class="serr" id="serr-${esc(x.key)}" role="alert" title="${esc(error)}">${esc(error)}</div>
+        <div class="stextrow"><label class="stextbox${error ? ' bad' : ''}">${x.agentic ? '<span class="spark" aria-hidden="true">✨</span>' : ''}<input class="inp" id="stext-${esc(x.key)}" data-sdraft="${esc(x.key)}" value="${esc(draft)}" placeholder="${esc(x.default ? `Default: ${x.default}` : 'Type a rule, or pick an example')}" aria-invalid="${error ? 'true' : 'false'}" ${locked ? 'disabled' : ''}></label><button class="pill sm" data-scancel="${esc(x.key)}" ${locked || draft === x.current ? 'disabled' : ''}>Cancel</button><button class="pill sm pri" data-ssave="${esc(x.key)}" ${locked || draft === x.current || !!problem ? 'disabled' : ''}>Save</button></div>
+        ${template ? `<div class="sprev">Looks like <b>${esc(preview || '(empty)')}</b></div>` : ''}
+        ${(x.examples || []).length ? `<div class="sex"><span>Presets</span>${x.examples.map((e) => `<button data-sex="${esc(x.key)}" data-text="${esc(e)}" ${locked ? 'disabled' : ''}>${esc(e)}</button>`).join('')}</div>` : ''}
+        ${template ? `<div class="sph"><span>Placeholders</span>${placeholdersOf(x).map((p) => `<button data-sph="${esc(x.key)}" data-text="${esc(p.token)}" title="${esc(p.hint)}" ${locked ? 'disabled' : ''}>${esc(p.token)}</button>`).join('')}</div>` : ''}`;
+    } else {
+      // The default option has a slightly different colour instead of a label; its tooltip and
+      // its accessible name still say "default".
+      body = `<div class="tiles">${x.options.map((o) => {
+        const isDef = sameValue(o.value, x.default);
+        const tip = !set && sameValue(o.value, x.current) ? 'The default. It applies because nothing is set; pick it to set it yourself.' : isDef ? 'The default' : '';
+        // A leading dot meter (●○○) shows strength; keep the words left and the dots right.
+        const meter = o.label.match(/^([●○]+)\s*(.*)$/);
+        const dots = meter ? `<span class="ldots" aria-hidden="true">${esc(meter[1])}</span>` : '';
+        const name = meter ? meter[2] : o.label;
+        return `<button class="tile${set ? '' : ' implied'}${isDef ? ' def' : ''}" title="${tip}" data-sset="${esc(x.key)}" data-sval="${esc(JSON.stringify(o.value))}" aria-pressed="${sameValue(o.value, x.current)}" ${locked ? 'disabled' : ''}><b><span class="tname">${esc(name)}${isDef ? '<span class="vh"> (default)</span>' : ''}</span>${dots}</b><small>${esc(o.description || '')}</small></button>`;
+      }).join('')}</div>`;
+    }
+    const note = x.note ? `<div class="snote">${esc(x.note)}</div>` : locked && x.lockedBy.file ? `<div class="snote">Locked by the organisation policy at <code>${esc(x.lockedBy.file)}</code>.</div>` : '';
+    return `<div class="scard${open ? ' open' : ''}${locked ? ' locked' : ''}">
+      <div class="stop" data-sopen="${esc(x.key)}">
+        <span class="sem">${esc(emoji)}</span>
+        <span class="stxt"><b>${esc(title)}${expBadge(x)}</b><small>${esc(x.summary || x.meaning)}</small></span>
+        <span class="sval${isText ? ' code' : ''}"><b>${esc(shown)}</b>${badge || SDEF_GAP}</span>
+        ${reset}
+        <span class="car">›</span>
+      </div>
+      <div class="sbody">${x.experimental ? EXP_NOTE : ''}${body}${note}</div>
+    </div>`;
+  }
+  function repoValue(x) {
+    if (x.source === 'default') return `<span class="sval-text">${esc(x.default)}</span>`;
+    const v = x.value;
+    if (v === null || v === undefined) return '<span class="muted">(empty)</span>';
+    if (typeof v !== 'object') return `<code>${esc(String(v))}</code>`;
+    if (Array.isArray(v) && v.every((item) => typeof item !== 'object')) {
+      if (v.length <= 3) return v.map((item) => `<code>${esc(String(item))}</code>`).join(' ');
+      return `${v.slice(0, 3).map((item) => `<code>${esc(String(item))}</code>`).join(' ')} <span class="muted">and ${v.length - 3} more</span>`;
+    }
+    return `<span class="muted">${Array.isArray(v) ? plural(v.length, 'entry', 'entries') : plural(Object.keys(v).length, 'key', 'keys')}</span>`;
+  }
+  function repoCard(x) {
+    const [emoji, title] = splitTitle(x.title);
+    const open = S.sopen.has(`repo:${x.key}`);
+    const long = x.source === 'repository' && x.value !== null && typeof x.value === 'object';
+    const badge = x.source === 'default' ? '<span class="badge b-def">Default</span>' : '';
+    return `<div class="scard ro${open ? ' open' : ''}">
+      <div class="stop" ${long ? `data-sopen="repo:${esc(x.key)}"` : ''}>
+        <span class="sem">${esc(emoji)}</span>
+        <span class="stxt"><b>${esc(title)}${expBadge(x)}</b><small>${esc(x.meaning)} <code class="skey">${esc(x.key)}</code></small></span>
+        <span class="sval">${repoValue(x)}${badge || SDEF_GAP}</span>
+        <span class="sreset-gap"></span>
+        <span class="car">${long ? '›' : ''}</span>
+      </div>
+      ${long ? `<div class="sbody"><pre class="sjson">${esc(JSON.stringify(x.value, null, 2))}</pre></div>` : ''}
+    </div>`;
+  }
+  // A group heading: its emoji, or for pull requests the GitHub mark.
+  const GITHUB_MARK = '<svg class="gicon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>';
+  const groupTitle = (g) => (g.id === 'pullRequests' ? `${GITHUB_MARK}${esc(splitTitle(g.title)[1])}` : esc(g.title));
+  // The settings that a reset changes: the ones you set, which policy does not lock.
+  const resettable = (list) => list.filter((x) => x.source === 'personal' && !x.lockedBy);
+  function resetBar(list, what) {
+    if (!list.length) return '';
+    const names = list.map((x) => splitTitle(x.title)[1]);
+    return `<div class="bar warnbar sconfirm"><span class="text">Reset ${esc(what)} to the defaults? This changes ${list.length === 1 ? esc(names[0]) : `${list.length} settings: ${esc(names.join(', '))}`}.</span><button class="pill sm negf" data-sresetyes="1">Reset</button><button class="pill sm" data-sresetno="1">Keep</button></div>`;
+  }
+  async function resetMany(keys) {
+    S.sconfirm = null;
+    S.justSet = keys[keys.length - 1];
+    let failed = null;
+    for (const key of keys) {
+      try {
+        const reply = await apiJson('/api/settings', { method: 'POST', body: { key, value: null } });
+        if (reply.settings && reply.settings.ok) S.settingsData = reply.settings;
+        if (!reply.ok && !failed) failed = `${reply.result.message} ${reply.result.next || ''}`;
+      } catch (_) {
+        failed = failed || 'The reset did not reach the dashboard. Check that adlc-next dashboard still runs.';
+      }
+    }
+    say(failed, !!failed);
+    drawView();
+  }
+  // The switch that shows only the values that differ from the defaults. Both tabs share it.
+  const changedByYou = (x) => x.source === 'personal' && !sameValue(x.current, x.default);
+  const changedSwitch = () => `<button class="sswitch" role="switch" aria-checked="${S.schanged}" data-schanged="1"><span class="knob"></span>Only changed</button>`;
+  const noneText = (otherwise) => (S.sq ? `No setting matches “${esc(S.sq)}”${S.schanged ? ' among the changed ones' : ''}.` : S.schanged ? otherwise : 'No settings.');
+  // Phase groups, in the order a run passes through them. This is the only grouping of the You page.
+  const PHASE_GROUPS = [
+    { id: 'phase:UI', match: 'UI', title: '🖥️ App & UI', keys: ['session.titleRule', 'task.nameRule', 'notify.waiting'] },
+    { id: 'phase:P0', match: 'P0', title: '🏁 P0 • Start', keys: ['worktree.mode', 'branch.nameRule', 'commit.subjectRule'] },
+    { id: 'phase:P1', match: 'P1', title: '🗺️ P1 • Plan' },
+    { id: 'phase:P3', match: 'P3', title: '🧪 P3 • Test' },
+    { id: 'phase:P4', match: 'P4', title: '🔨 P4 • Build' },
+    { id: 'phase:P5', match: 'P5', title: '🚀 P5 • Review' },
+    { id: 'phase:Any', match: 'Any', title: '✨ Any phase' },
+  ];
+  const inScope = (list, scope) => (scope === 'all' ? list
+    : scope.startsWith('phase:') ? list.filter((x) => x.phase && x.phase.short === scope.slice(6))
+      : list.filter((x) => x.group === scope));
+  function phaseGroupsFor(data) {
+    const keys = (data.groups || []).flatMap((g) => g.keys || []);
+    const known = new Set(PHASE_GROUPS.map((g) => g.match));
+    const extras = [];
+    for (const x of data.settings || []) {
+      const short = x.phase && x.phase.short;
+      if (short && !known.has(short)) {
+        known.add(short);
+        extras.push({ id: `phase:${short}`, match: short, title: `🔹 ${x.phase.label || short}` });
+      }
+    }
+    return [...PHASE_GROUPS, ...extras].map((g) => ({ ...g, keys: g.keys ? [...g.keys, ...keys] : keys }));
+  }
+  function settingsView() {
+    const tab = S.settingsTab === 'repo' ? 'repo' : 'you';
+    let html = `<div class="hd"><div class="grow"><h1 class="title">${tab === 'you' ? 'Personal settings' : 'Repository settings'}</h1><div class="sub">${tab === 'you' ? 'Your personal choices. They apply to every run you start.' : 'Changed through a pull request.'}</div></div>
+      <div class="seg" role="group" aria-label="Settings" data-stab="toggle"><button data-stab="you" aria-pressed="${tab === 'you'}">${ic('user')}You</button><button data-stab="repo" aria-pressed="${tab === 'repo'}">${ic('repo')}Repository</button></div></div>`;
+    if (tab === 'you') {
+      const data = S.settingsData;
+      if (!data) return `${html}<div class="empty">${esc(S.settingsError || 'Loading your settings…')}</div>`;
+      const all = resettable(data.settings || []);
+      html += `<div class="stools">${changedSwitch()}</div>`;
+      let any = false;
+      const groups = phaseGroupsFor(data);
+      for (const g of groups) {
+        const order = (x) => { const at = (g.keys || []).indexOf(x.key); return at < 0 ? 1e9 : at; };
+        const base = inScope(data.settings || [], g.id);
+        const list = base.filter((x) => settingMatches(x, g.title) && (!S.schanged || changedByYou(x)))
+          .sort((a, b) => order(a) - order(b));
+        if (!list.length) continue;
+        any = true;
+        const mine = resettable(base);
+        html += `<div class="grp"><h2 class="group">${groupTitle(g)}</h2><span class="spacer"></span>${mine.length ? `<button class="ghostbtn" data-sresetall="${esc(g.id)}" title="Reset this section to the defaults">${ic('reset')}Reset</button>` : ''}</div>`;
+        if (S.sconfirm && S.sconfirm.scope === g.id) html += resetBar(mine, `the ${splitTitle(g.title)[1]} section`);
+        html += list.map(personalCard).join('');
+      }
+      if (!any) html += `<div class="empty">${noneText('Every setting has its default.')}</div>`;
+      // Where the settings live, and the reset of everything, close the page.
+      if (S.sconfirm && S.sconfirm.scope === 'all') html += resetBar(all, 'all your settings');
+      html += `<div class="stools sfoot">${data.file ? `<span class="sub">Saved in <code>${esc(data.file)}</code></span>` : ''}<span class="spacer"></span>${all.length ? `<button class="pill sm" data-sresetall="all">${ic('reset')}Reset all</button>` : ''}</div>`;
+      return html;
+    }
+    const repos = (S.snap.repos || []).filter((r) => r.found && !r.temporary);
+    html += `<div class="stools"><span class="selwrap"><select class="sel" id="srepo" aria-label="Repository">${repos.map((r) => `<option value="${esc(r.commonDir)}" ${r.commonDir === S.settingsRepo ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>${ic('chevron')}</span>${changedSwitch()}</div>`;
+    const data = S.settingsRepo && S.repoSettings.get(S.settingsRepo);
+    if (!data) {
+      if (S.settingsRepo) loadRepoSettings(S.settingsRepo);
+      return `${html}<div class="empty">Loading the repository settings…</div>`;
+    }
+    if (data.problem) html += `<div class="warn">${esc(data.problem)}</div>`;
+    let any = false;
+    for (const g of data.groups || []) {
+      const list = (data.settings || []).filter((x) => x.group === g.id && settingMatches(x, g.title) && (!S.schanged || x.source === 'repository'));
+      if (!list.length) continue;
+      any = true;
+      html += `<div class="grp"><h2 class="group">${groupTitle(g)}</h2></div>${list.map(repoCard).join('')}`;
+    }
+    if (!any) html += `<div class="empty">${noneText('The repository sets none of these. Every value is a default.')}</div>`;
+    return html;
+  }
+  function openSettings(tab) {
+    S.page = 'settings';
+    S.settingsTab = tab || S.settingsTab || 'you';
+    if (S.settingsTab === 'repo' && !S.settingsRepo) {
+      const usable = (S.snap.repos || []).filter((r) => r.found && !r.temporary);
+      S.settingsRepo = (usable.find((r) => r.commonDir === S.repo) || usable[0] || {}).commonDir || null;
+    }
+    if (S.drawer) closeDrawer(true);
+    if (S.bar) setBar(null);
+    say(null);
+    writeUrl(true);
+    if (!S.settingsData) loadSettings(false);
+    draw();
+  }
+  const rememberCaret = (event) => {
+    const target = event.target;
+    if (!target || !target.dataset || !target.dataset.sdraft) return;
+    const key = target.dataset.sdraft;
+    const len = target.value.length;
+    S.scaret.set(key, [target.selectionStart ?? len, target.selectionEnd ?? len]);
+  };
+  document.addEventListener('keyup', rememberCaret);
+  document.addEventListener('select', rememberCaret);
+  document.addEventListener('input', (event) => {
+    const key = event.target.dataset && event.target.dataset.sdraft;
+    if (!key) return;
+    rememberCaret(event);
+    S.sdraft.set(key, event.target.value);
+    S.serrors.delete(key);
+    const save = document.querySelector(`[data-ssave="${CSS.escape(key)}"]`);
+    const cancel = document.querySelector(`[data-scancel="${CSS.escape(key)}"]`);
+    const x = ((S.settingsData || {}).settings || []).find((y) => y.key === key);
+    const problem = x && isTemplateSetting(x) ? templateProblem(x, event.target.value) : '';
+    if (save && x) save.disabled = event.target.value === x.current || !!problem;
+    if (cancel && x) cancel.disabled = event.target.value === x.current;
+    const err = document.getElementById(`serr-${key}`);
+    if (err) { err.textContent = problem; err.title = problem; }
+    event.target.closest('.stextbox')?.classList.toggle('bad', !!problem);
+    event.target.setAttribute('aria-invalid', problem ? 'true' : 'false');
+    const prev = event.target.closest('.sbody')?.querySelector('.sprev b');
+    if (prev && x) prev.textContent = previewValue(x, event.target.value || x.default || '') || '(empty)';
+    // The DOM now matches the draft; keep the cached view in step so the next refresh does not re-render it.
+    if (S.page === 'settings') S.lastView = settingsView();
+  });
+  document.addEventListener('change', (event) => {
+    if (event.target.id === 'srepo') {
+      S.settingsRepo = event.target.value;
+      writeUrl(true);
+      drawView();
+    }
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target.dataset && event.target.dataset.sdraft) rememberCaret(event);
+    const el = event.target.closest('[data-page],[data-stab],[data-sopen],[data-sset],[data-sreset],[data-sex],[data-sph],[data-ssave],[data-scancel],[data-sresetall],[data-sresetyes],[data-sresetno],[data-schanged]');
+    if (!el) return;
+    if (el.dataset.page) {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      openSettings('you');
+      return;
+    }
+    event.stopImmediatePropagation();
+    // A mouse click leaves no focus ring on the button it pressed; the keyboard keeps focus.
+    if (event.detail > 0 && el.matches('button')) el.blur();
+    if (el.dataset.stab) { openSettings(S.settingsTab === 'repo' ? 'you' : 'repo'); return; }
+    if (el.dataset.sreset) { saveSetting(el.dataset.sreset, null); return; }
+    if (el.dataset.schanged) { S.schanged = !S.schanged; writeUrl(false); drawView(); return; }
+    if (el.dataset.sresetall) { S.sconfirm = { scope: el.dataset.sresetall }; drawView(); return; }
+    if (el.dataset.sresetno) { S.sconfirm = null; drawView(); return; }
+    if (el.dataset.sresetyes && S.sconfirm) {
+      const scope = S.sconfirm.scope;
+      const list = resettable(inScope((S.settingsData || {}).settings || [], scope));
+      resetMany(list.map((x) => x.key));
+      return;
+    }
+    if (el.dataset.sset) { saveSetting(el.dataset.sset, JSON.parse(el.dataset.sval)); return; }
+    if (el.dataset.sex) {
+      const key = el.dataset.sex;
+      S.sdraft.set(key, el.dataset.text);
+      S.serrors.delete(key);
+      drawView();
+      const box = document.getElementById(`stext-${key}`);
+      if (box) {
+        const end = box.value.length;
+        box.focus();
+        box.setSelectionRange(end, end);
+        S.scaret.set(key, [end, end]);
+      }
+      return;
+    }
+    if (el.dataset.sph) {
+      const key = el.dataset.sph;
+      const box = document.getElementById(`stext-${key}`);
+      if (!box || box.disabled) return;
+      const len = box.value.length;
+      const [start, end] = S.scaret.get(key) || [len, len];
+      const token = el.dataset.text;
+      box.value = box.value.slice(0, start) + token + box.value.slice(end);
+      const at = start + token.length;
+      box.focus();
+      box.setSelectionRange(at, at);
+      S.scaret.set(key, [at, at]);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (el.dataset.scancel) {
+      const key = el.dataset.scancel;
+      S.sdraft.delete(key);
+      S.serrors.delete(key);
+      S.scaret.delete(key);
+      drawView();
+      return;
+    }
+    if (el.dataset.ssave) { saveText(el.dataset.ssave); return; }
+    if (el.dataset.sopen) {
+      const key = el.dataset.sopen;
+      if (S.sopen.has(key)) S.sopen.delete(key); else S.sopen.add(key);
+      drawView();
+    }
+  }, true);
+
   // ---------- events ----------
   document.addEventListener('click', (event) => {
     const t = event.target;
@@ -1181,9 +1758,10 @@
     const el = t.closest('[data-act],[data-nav],[data-repo],[data-viewmode],[data-row],[data-card]');
     if (!el) return;
     if ((el.dataset.nav || el.dataset.repo) && (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1)) return;
-    if (el.dataset.nav) { event.preventDefault(); S.nav = el.dataset.nav; S.repo = null; writeUrl(true); draw(); return; }
+    if (el.dataset.nav) { event.preventDefault(); S.page = 'runs'; S.nav = el.dataset.nav; S.repo = null; writeUrl(true); draw(); return; }
     if (el.dataset.repo) {
       event.preventDefault();
+      if (S.page === 'settings') { S.page = 'runs'; S.repo = null; }
       S.repo = S.repo === el.dataset.repo ? null : el.dataset.repo;
       S.nav = 'all';
       writeUrl(true);
@@ -1254,13 +1832,16 @@
     if (event.key === 'Escape') {
       if ($('#sheet-root').innerHTML) { closeSheet(); return; }
       if (S.bar) { setBar(null); say(null); return; }
+      if (S.sconfirm) { S.sconfirm = null; drawView(); return; }
       if (S.drawer) { closeDrawer(); return; }
       if (t.matches('input,textarea,select')) { t.blur(); return; }
       if (S.sel.size) { S.sel.clear(); drawView(); return; }
       if (S.q) { S.q = ''; $('#q').value = ''; writeUrl(false); drawView(); }
       return;
     }
+    if (t.id && t.id.startsWith('stext-') && event.key === 'Enter') { event.preventDefault(); saveText(t.id.slice(6)); return; }
     if (t.matches('input,textarea,select') || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (S.page === 'settings') return;
     if (S.drawer && !['m', 'x', 'r', 'd', 's'].includes(event.key)) return;
     const list = visible();
     const order = S.view === 'board' ? list : GROUPS.flatMap((g) => list.filter((r) => groupOf(r).id === g.id));

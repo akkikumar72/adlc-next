@@ -863,16 +863,23 @@ fn run(args: Vec<String>) -> Result<i32, Usage> {
             }
         }
         "settings" => {
-            if !matches!(rest.as_slice(), [] | [_, _, _]) || (!rest.is_empty() && rest[0] != "set")
-            {
-                return Err(usage("Use settings or settings set <key> <value>."));
+            let known = match rest.as_slice() {
+                [] => true,
+                [action, _, _] => action == "set",
+                [action, _] => action == "unset",
+                _ => false,
+            };
+            if !known {
+                return Err(usage(
+                    "Use settings, settings set <key> <value> or settings unset <key>.",
+                ));
             }
             let cwd =
                 std::env::current_dir().map_err(|_| usage("Run from a folder that exists."))?;
-            let result = if rest.is_empty() {
-                adlc_core::settings::list(&cwd)
-            } else {
-                adlc_core::settings::set(&cwd, &rest[1], &rest[2])
+            let result = match rest.as_slice() {
+                [] => adlc_core::settings::list(&cwd),
+                [_, key] => adlc_core::settings::unset(&cwd, key),
+                _ => adlc_core::settings::set(&cwd, &rest[1], &rest[2]),
             };
             let reply = result.unwrap_or_else(|error| error.for_owner().to_json());
             println!("{reply}");

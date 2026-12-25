@@ -504,6 +504,21 @@ fn default_session_title_uses_the_issue_and_adds_the_ticket_title() {
         next["sessionTitle"], "P1 Plan · Change: #123 · Export rows",
         "{next}"
     );
+    for (rule, expected) in [
+        (
+            "[{ticket-id}] {phase}{wait} • {label}",
+            "[#123] P1 Plan • Export rows",
+        ),
+        ("{ticket-id} {pr} {label}", "#123 Export rows"),
+        ("{phase} — {label}", "P1 Plan — Export rows"),
+    ] {
+        model.replay(vec![Call::write(
+            ".git/personal/settings.json",
+            json!({"session":{"titleRule":rule}}).to_string(),
+        )]);
+        let next = model.one(Call::send("next"));
+        assert_eq!(next["sessionTitle"], expected, "{rule}: {next}");
+    }
 }
 
 #[test]
@@ -1245,7 +1260,7 @@ fn notification_finish_is_sent_once_after_state_is_saved() {
 
 #[cfg(unix)]
 #[test]
-fn notification_handover_is_scrubbed_and_stop_is_silent() {
+fn notification_handover_is_scrubbed_and_stop_notifies() {
     use support::notifier::{Stub, events};
     let mut model = Model::new("notify-handover").with_personal_settings();
     let stub = Stub::new(&model.repo, true, "");
@@ -1262,17 +1277,18 @@ fn notification_handover_is_scrubbed_and_stop_is_silent() {
     assert_eq!(support::auto_retries(&model.repo, run, "stub-one"), 1);
     let reply = ask_for_a_design_decision(&mut model);
     assert_eq!(reply["questions"][0]["id"], "handover-stub-one", "{reply}");
+    // A wait is left to the harness: the core sends nothing.
     model.one(Call::send("turn-ended"));
-    let text = "Export rows Bearer [redacted] waits for a handover";
-    stub.expect(&model.repo, &[text]);
+    stub.expect(&model.repo, &[]);
     model.one(Call::send("next"));
     let stopped = model.one(Call::send_with(
         "answer",
         json!({"question":"handover-stub-one","text":"stop"}),
     ));
     assert_eq!(stopped["status"], "stopped", "{stopped}");
+    let text = "Export rows Bearer [redacted] stopped";
     stub.expect(&model.repo, &[text]);
-    assert_eq!(events(model.log(run)), vec![("handover".into(), true)]);
+    assert_eq!(events(model.log(run)), vec![("stopped".into(), true)]);
 }
 
 #[cfg(unix)]

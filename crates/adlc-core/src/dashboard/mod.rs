@@ -8,6 +8,7 @@ pub mod keys;
 pub mod live;
 pub mod opencode;
 pub mod render;
+pub mod repo_settings;
 pub mod repos;
 pub mod starting;
 pub mod view;

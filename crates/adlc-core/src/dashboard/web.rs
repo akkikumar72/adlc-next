@@ -2,9 +2,11 @@
 //!
 //! - The server listens on `127.0.0.1` only. It accepts a request only when its `Host` header
 //!   names that address, and a `POST` only when its `Origin` header does too.
-//! - Each start makes a session token, which stays in memory. The browser gets a one-time code
+//! - The session token lives in a file that only its owner may read, in the state folder, so a
+//!   browser stays signed in when the dashboard starts again. The browser gets a one-time code
 //!   in the address it opens, and the page swaps that code for the token. Every API call then
-//!   sends the token in an `Authorization` header.
+//!   sends the token in an `Authorization` header. The token keeps other accounts on this
+//!   computer out; the `Host` and `Origin` checks keep web pages out.
 //! - The page only draws what the snapshot says. The core decides which actions apply.
 use super::{Row, State, actions, export, opencode, web_chat};
 use serde_json::{Value, json};
@@ -21,6 +23,7 @@ use std::{
 const INDEX: &str = include_str!("web/index.html");
 const APP_JS: &str = include_str!("web/app.js");
 const APP_CSS: &str = include_str!("web/app.css");
+const THEME_JS: &str = include_str!("web/theme.js");
 
 /// How often the server collects the runs again.
 const REFRESH: Duration = Duration::from_secs(2);
@@ -48,6 +51,8 @@ struct Live {
     rows: Vec<Row>,
     known: BTreeMap<String, opencode::Info>,
     refresh: bool,
+    /// Counts changes of the settings files; the page reloads its settings when it moves.
+    settings_version: u64,
 }
 
 struct Shared {
@@ -81,6 +86,69 @@ fn secret() -> io::Result<String> {
     Ok(hex(&crate::forward::random()?))
 }
 
+/// The session token: the one in the state folder's `dashboard-token`, or a new one saved
+/// there. A file that others may read, or that holds no token, is replaced. When the folder
+/// cannot hold the file, the token lives in memory only, and a restart signs the browser out.
+fn session_token() -> io::Result<String> {
+    match super::repos::state_folder() {
+        Some(folder) => token_in(&folder),
+        None => secret(),
+    }
+}
+
+fn token_in(folder: &Path) -> io::Result<String> {
+    let file = folder.join("dashboard-token");
+    if let Some(token) = read_private_token(&file) {
+        return Ok(token);
+    }
+    let token = secret()?;
+    if write_private_token(folder, &file, &token).is_err() {
+        eprintln!(
+            "Cannot save the dashboard sign-in at {}, so a restart needs a new link. Check that folder's permissions.",
+            file.display()
+        );
+    }
+    Ok(token)
+}
+
+fn read_private_token(file: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(file).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    let token = text.trim();
+    (token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| token.to_owned())
+}
+
+fn write_private_token(folder: &Path, file: &Path, token: &str) -> io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let partial = folder.join(format!("dashboard-token.{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = options
+        .open(&partial)
+        .and_then(|mut out| out.write_all(format!("{token}\n").as_bytes()))
+        .and_then(|()| std::fs::rename(&partial, file));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
+}
+
 /// Compare two secrets in time that does not depend on where they differ.
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len()
@@ -105,7 +173,7 @@ pub fn run(options: Options) -> io::Result<()> {
     let port = listener.local_addr()?.port();
     let open_browser = options.open_browser;
     let shared = Arc::new(Shared {
-        token: secret()?,
+        token: session_token()?,
         codes: Mutex::new(Vec::new()),
         port,
         live: Mutex::new(Live {
@@ -115,6 +183,7 @@ pub fn run(options: Options) -> io::Result<()> {
             rows: Vec::new(),
             known: BTreeMap::new(),
             refresh: true,
+            settings_version: 0,
         }),
         options,
         changed: Condvar::new(),
@@ -128,6 +197,12 @@ pub fn run(options: Options) -> io::Result<()> {
         thread::Builder::new()
             .name("dashboard-web-collect".into())
             .spawn(move || collector(&shared))?;
+    }
+    {
+        let shared = Arc::clone(&shared);
+        thread::Builder::new()
+            .name("dashboard-web-settings".into())
+            .spawn(move || settings_watch(&shared))?;
     }
     {
         let shared = Arc::clone(&shared);
@@ -262,6 +337,7 @@ fn collector(shared: &Shared) {
             && live.all == all
         {
             live.snapshot = value;
+            live.snapshot["settingsVersion"] = json!(live.settings_version);
             live.rows = rows;
             live.version += 1;
             shared.changed.notify_all();
@@ -302,6 +378,60 @@ fn recent_runs(shared: &Shared, at: u64) -> Vec<Row> {
     rows.sort_by_key(|row| std::cmp::Reverse(when(row)));
     rows.truncate(RECENT);
     rows
+}
+
+/// How often the server looks at the settings files.
+const SETTINGS_CHECK: Duration = Duration::from_secs(3);
+
+/// The modified time and size of each settings file: the personal file and the
+/// `.adlc/config.json` of each repository's main checkout. Only a change leads to a read.
+fn settings_files(shared: &Shared) -> Vec<(PathBuf, Option<(SystemTime, u64)>)> {
+    let commons: Vec<PathBuf> = lock(&shared.live).snapshot["repos"]
+        .as_array()
+        .map(|repos| {
+            repos
+                .iter()
+                .filter_map(|repo| repo["commonDir"].as_str().map(PathBuf::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut files: Vec<PathBuf> = crate::settings::personal_file().into_iter().collect();
+    for common in commons {
+        if let Some((top, _)) = super::worktrees(&common).into_iter().next() {
+            files.push(top.join(".adlc").join("config.json"));
+        }
+    }
+    files
+        .into_iter()
+        .map(|file| {
+            let stamp = std::fs::metadata(&file)
+                .ok()
+                .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+            (file, stamp)
+        })
+        .collect()
+}
+
+/// Count a change of the settings, so the page reloads them.
+fn settings_changed(shared: &Shared) {
+    let mut live = lock(&shared.live);
+    live.settings_version += 1;
+    let version = live.settings_version;
+    live.snapshot["settingsVersion"] = json!(version);
+    live.version += 1;
+    shared.changed.notify_all();
+}
+
+fn settings_watch(shared: &Shared) {
+    let mut last = settings_files(shared);
+    loop {
+        thread::sleep(SETTINGS_CHECK);
+        let now = settings_files(shared);
+        if now != last {
+            last = now;
+            settings_changed(shared);
+        }
+    }
 }
 
 fn refresh_soon(shared: &Shared) {
@@ -727,7 +857,7 @@ fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
         }
     }
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", "/") => {
+        ("GET", path) if path == "/" || path == "/settings" || path.starts_with("/settings/") => {
             let body = asset(shared, "index.html", INDEX);
             return respond(
                 &mut stream,
@@ -739,6 +869,16 @@ fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
         }
         ("GET", "/app.js") => {
             let body = asset(shared, "app.js", APP_JS);
+            return respond(
+                &mut stream,
+                200,
+                "text/javascript; charset=utf-8",
+                &body,
+                &[],
+            );
+        }
+        ("GET", "/theme.js") => {
+            let body = asset(shared, "theme.js", THEME_JS);
             return respond(
                 &mut stream,
                 200,
@@ -808,6 +948,58 @@ fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
         );
     }
     match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/api/settings") => {
+            let reply = crate::settings::list(&shared.options.cwd)
+                .unwrap_or_else(|error| error.for_owner().to_json());
+            respond_json(&mut stream, 200, &reply)
+        }
+        ("POST", "/api/settings") => {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            let key = body["key"].as_str().unwrap_or_default();
+            // A null value returns the setting to its default; text and options are answers.
+            let result = match &body["value"] {
+                Value::Null => crate::settings::unset(&shared.options.cwd, key),
+                Value::String(text) => crate::settings::set(&shared.options.cwd, key, text),
+                other => crate::settings::set(&shared.options.cwd, key, &other.to_string()),
+            };
+            let reply = result.unwrap_or_else(|error| error.for_owner().to_json());
+            settings_changed(shared);
+            let settings = crate::settings::list(&shared.options.cwd)
+                .unwrap_or_else(|error| error.for_owner().to_json());
+            respond_json(
+                &mut stream,
+                200,
+                &json!({"ok": reply["ok"] == true, "result": reply, "settings": settings}),
+            )
+        }
+        ("GET", "/api/settings/repository") => {
+            let wanted = request.query.get("repo").cloned().unwrap_or_default();
+            let repo = lock(&shared.live).snapshot["repos"]
+                .as_array()
+                .and_then(|repos| {
+                    repos
+                        .iter()
+                        .find(|repo| repo["commonDir"].as_str() == Some(wanted.as_str()))
+                        .cloned()
+                });
+            let Some(repo) = repo else {
+                return respond_json(&mut stream, 404, &json!({"error": "No such repository."}));
+            };
+            let common = PathBuf::from(&wanted);
+            let Some(top) = super::worktrees(&common)
+                .into_iter()
+                .next()
+                .map(|(top, _)| top)
+            else {
+                return respond_json(
+                    &mut stream,
+                    404,
+                    &json!({"error": "The repository has no checkout on this computer."}),
+                );
+            };
+            let name = repo["name"].as_str().unwrap_or_default();
+            respond_json(&mut stream, 200, &super::repo_settings::view(&top, name))
+        }
         ("GET", "/api/snapshot") => {
             let snapshot = lock(&shared.live).snapshot.clone();
             respond_json(&mut stream, 200, &snapshot)
@@ -1194,6 +1386,37 @@ fn open_terminal(row: &Row) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sign_in_token_outlives_a_restart_only_from_a_private_file() {
+        // (what the file holds, its mode, whether the token stays)
+        let kept = "ab".repeat(32);
+        for (text, mode, stays) in [
+            (Some(kept.as_str()), 0o600, true),
+            (Some(kept.as_str()), 0o644, false),
+            (Some("not a token"), 0o600, false),
+            (None, 0o600, false),
+        ] {
+            let dir = crate::testutil::temp_dir("dashboard-token");
+            let file = dir.join("dashboard-token");
+            if let Some(text) = text {
+                std::fs::write(&file, text).unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+                }
+                #[cfg(not(unix))]
+                let _ = mode;
+            }
+            let token = token_in(&dir).unwrap();
+            if cfg!(unix) || mode == 0o600 {
+                assert_eq!(token == kept, stays, "{text:?} {mode:o}");
+            }
+            // The next start reads the same token back.
+            assert_eq!(token_in(&dir).unwrap(), token, "{text:?} {mode:o}");
+        }
+    }
 
     #[test]
     fn secrets_compare_in_full() {

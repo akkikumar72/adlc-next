@@ -617,11 +617,13 @@ pub const VERBS: &[Verb] = &[
         aliases: &[],
         flags: &[],
         args: &[
-            Values::Fixed(&["set"]),
+            Values::Fixed(&["set", "unset"]),
             Values::SettingKeys,
             Values::SettingValues,
         ],
-        help: "  settings [set <key> <value>]  show settings or change a personal choice",
+        help: "  settings [set <key> <value> | unset <key>]
+                          show settings, change a personal choice, or return it to
+                          its default",
     },
     Verb {
         name: "update",

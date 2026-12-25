@@ -1593,6 +1593,53 @@ fn finished_time_is_not_urgent_and_output_has_no_trailing_padding() {
 }
 
 #[test]
+fn stopped_run_time_stops_at_the_stop_time() {
+    const MINUTE: u64 = 60_000;
+    let mut view = snapshot();
+    view.now = NOW + 30 * MINUTE;
+    view.runs.truncate(1);
+    let row = &mut view.runs[0];
+    row.state = State::Stopped;
+    row.group = State::Stopped.group();
+    row.status = RunStatus::Stopped;
+    row.times.started = NOW - 60 * MINUTE;
+    row.times.last_event = NOW - 35 * MINUTE;
+    row.times.stopped = Some(NOW - 35 * MINUTE);
+    row.times.step_since = NOW - 50 * MINUTE;
+    view.groups = [
+        "waiting",
+        "stalled-failed",
+        "active",
+        "stopped",
+        "done",
+        "abandoned",
+    ]
+    .into_iter()
+    .map(|id| Group {
+        id,
+        count: usize::from(id == State::Stopped.group()),
+    })
+    .collect();
+    let text = render::table(&view, 160, PLAIN);
+    let symbol = render::state_symbol(State::Stopped, true);
+    let line = text
+        .lines()
+        .map(|line| visible(line).0)
+        .find(|line| line.starts_with(symbol))
+        .unwrap();
+    assert!(line.trim_end().ends_with("25m"), "{text}");
+    // The clock does not move after the stop, however much time passes.
+    view.now = NOW + 120 * MINUTE;
+    let text = render::table(&view, 160, PLAIN);
+    let line = text
+        .lines()
+        .map(|line| visible(line).0)
+        .find(|line| line.starts_with(symbol))
+        .unwrap();
+    assert!(line.trim_end().ends_with("25m"), "{text}");
+}
+
+#[test]
 fn in_step_and_run_time_widths_match_the_displayed_clocks() {
     const MINUTE: u64 = 60_000;
     // The state, `now`, stepSince, finished, session gone and In step, then started and Run time.

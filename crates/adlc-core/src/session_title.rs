@@ -151,6 +151,7 @@ pub(crate) fn check_label(
     parts.join(SEP)
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum End {
     PullRequest { number: u64, certified: bool },
     Hold { certified: bool },
@@ -187,16 +188,28 @@ impl Marks {
     }
 }
 
-/// The run's label: `<issue> · <ticket title>` with an issue, else the ticket title, else
-/// the request's first words. The issue is the Linear key, else `#N` (contract §2, "Run
-/// folders"). The ticket title exists once `plan` writes the ticket.
-pub(crate) fn request_label(
+/// The run's label in parts: the issue, the title without the issue, and the full label.
+pub(crate) struct RequestParts {
+    pub issue: String,
+    pub title: String,
+    pub label: String,
+}
+
+/// The label parts of a request: `<issue> · <ticket title>` with an issue, else the ticket
+/// title, else the request's first words. The issue is the Linear key, else `#N` (contract §2,
+/// "Run folders"). The ticket title exists once `plan` writes the ticket.
+pub(crate) fn request_parts(
     request: &str,
     ticket_title: impl FnOnce() -> std::io::Result<Option<String>>,
-) -> String {
+) -> RequestParts {
     let request = scrub_title(request);
     let Ok(ticket) = ticket_title() else {
-        return first_words(&request);
+        let fallback = first_words(&request);
+        return RequestParts {
+            issue: String::new(),
+            title: fallback.clone(),
+            label: fallback,
+        };
     };
     let title = ticket
         .map(|title| {
@@ -209,11 +222,63 @@ pub(crate) fn request_label(
     let issue = crate::named_issue::linear(&request)
         .map(|issue| issue.reference)
         .or_else(|| crate::named_issue::github_number(&request).map(|number| format!("#{number}")));
-    match (issue, title) {
+    let fallback = (issue.is_none() && title.is_none()).then(|| first_words(&request));
+    let label = match (&issue, &title) {
         (Some(issue), Some(title)) => format!("{issue}{SEP}{title}"),
-        (Some(issue), None) => issue,
-        (None, Some(title)) => title,
-        (None, None) => first_words(&request),
+        (Some(issue), None) => issue.clone(),
+        (None, Some(title)) => title.clone(),
+        (None, None) => fallback.clone().unwrap_or_default(),
+    };
+    RequestParts {
+        issue: issue.unwrap_or_default(),
+        title: title.or(fallback).unwrap_or_default(),
+        label,
+    }
+}
+
+/// The title tokens that a custom session or task name template can place.
+pub(crate) struct TitleTokens {
+    pub phase: String,
+    pub wait: String,
+    pub pr: String,
+}
+
+/// The values of the `{phase}`, `{wait}` and `{pr}` tokens for a run.
+pub(crate) fn title_tokens(open: Open, end: Option<End>, pull: Option<u64>) -> TitleTokens {
+    let wait = if open.wait.is_some() {
+        "⏳".to_owned()
+    } else {
+        String::new()
+    };
+    let phase = match end {
+        Some(End::PullRequest {
+            certified: true, ..
+        })
+        | Some(End::Hold { certified: true }) => "P5 ✅".to_owned(),
+        Some(End::PullRequest {
+            certified: false, ..
+        })
+        | Some(End::Hold { certified: false })
+        | Some(End::Uncertified) => "P5 ⚠️".to_owned(),
+        Some(End::Stopped) => "Stopped".to_owned(),
+        None => match open.step {
+            Some("test-first") if open.joined => {
+                phase("build").unwrap_or_else(|| "build".to_owned())
+            }
+            Some(step) => phase(step).unwrap_or_else(|| step.to_owned()),
+            None => "Finished".to_owned(),
+        },
+    };
+    let number = pull.or(match end {
+        Some(End::PullRequest { number, .. }) => Some(number),
+        _ => None,
+    });
+    TitleTokens {
+        phase,
+        wait,
+        pr: number
+            .map(|number| format!("#{number}"))
+            .unwrap_or_default(),
     }
 }
 
@@ -567,12 +632,12 @@ mod tests {
                 "Start the export for #123.",
             ),
         ] {
-            let label = request_label(request, || {
+            let label = request_parts(request, || {
                 ticket
                     .map(|title| title.map(str::to_owned))
                     .map_err(|()| std::io::ErrorKind::TimedOut.into())
             });
-            assert_eq!(label, expected, "{request}");
+            assert_eq!(label.label, expected, "{request}");
         }
     }
 

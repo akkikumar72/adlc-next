@@ -99,7 +99,8 @@ h2.group { font-size: 16px; font-weight: 600; margin: 0; }
 .ib[aria-pressed="true"] { background: var(--ib); color: var(--sec); }
 .ib svg { width: 17px; height: 17px; }
 .seg { display: inline-flex; background: var(--sunken); border-radius: 999px; padding: 3px; }
-.seg button { border: 0; background: transparent; border-radius: 999px; padding: 5px 14px; font-weight: 600; font-size: 13px; cursor: pointer; color: var(--weaker); }
+.seg button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; border-radius: 999px; padding: 5px 14px; font-weight: 600; font-size: 13px; cursor: pointer; color: var(--weaker); }
+.seg button svg { width: 14px; height: 14px; flex: 0 0 auto; }
 .seg button[aria-pressed="true"] { background: var(--bg); color: var(--fg); }
 
 /* Badges and markers */
@@ -333,3 +334,162 @@ a.nav { text-decoration: none; color: inherit; }
 .bar.warnbar { align-items: center; }
 
 .msg .msg-link { margin-left: 8px; vertical-align: middle; height: 28px; }
+
+/* Settings: cards that open in place */
+.stools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 6px; }
+.stools code, .snote code, .skey { font-size: 11.5px; background: var(--sunken); border-radius: 6px; padding: 1px 5px; }
+.scard { border-radius: 16px; margin-bottom: 6px; box-shadow: inset 0 0 0 1px var(--border); background: var(--bg); }
+.scard .stop { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 32px 16px; gap: 10px; align-items: center; padding: 14px 16px; cursor: pointer; border-radius: 16px; }
+.scard.ro .stop:not([data-sopen]) { cursor: default; }
+.scard .stop:hover { background: var(--hover); }
+.scard .sem { font-size: 18px; text-align: center; }
+.scard .stxt { min-width: 0; }
+.scard .stxt b { display: block; font-weight: 600; }
+/* The whole description shows, wrapped at a readable width: about half of a wide window. */
+.scard .stxt small { display: block; color: var(--weaker); font-size: 12.5px; line-height: 1.45; margin-top: 2px; max-width: 64ch; text-wrap: pretty; }
+.scard .sval { display: flex; gap: 8px; align-items: center; justify-content: flex-end; font-size: 13px; min-width: 0; flex-wrap: wrap; }
+.scard .sval > b { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scard .sval code { font-size: 12px; background: var(--sunken); border-radius: 6px; padding: 1px 6px; }
+.scard .car { color: var(--weaker); transition: transform .15s; text-align: center; }
+.scard.open .car { transform: rotate(90deg); }
+.scard .sbody { display: none; padding: 12px 16px 16px 54px; }
+.scard.open .sbody { display: block; }
+.sreset { width: 30px; height: 30px; background: transparent; color: var(--weaker); }
+.sreset:hover { background: var(--sunken); color: var(--fg); }
+.sreset svg { width: 15px; height: 15px; }
+.sreset-gap { width: 30px; height: 30px; }
+.b-def { background: var(--nb); color: var(--nf); }
+.b-lock { background: var(--ob); color: var(--of); gap: 4px; }
+.b-lock svg { width: 11px; height: 11px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 340px)); gap: 8px; }
+.tile { border: 0; text-align: left; border-radius: 14px; padding: 10px 12px; background: var(--sunken); color: var(--fg); cursor: pointer; }
+.tile b { display: flex; gap: 6px; align-items: center; justify-content: space-between; font-size: 13px; flex-wrap: wrap; }
+.tile b .tname { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.tile b .ldots { flex: none; letter-spacing: 1px; }
+.tile small { display: block; color: var(--weaker); font-size: 12px; margin-top: 3px; }
+.tile[aria-pressed="true"] { background: var(--ib); box-shadow: inset 0 0 0 2px var(--sec); }
+.tile:disabled { cursor: default; opacity: .6; }
+.stextrow { display: flex; gap: 8px; align-items: center; }
+.stextrow .inp { flex: 1; }
+.sex { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.sex span { font-size: 11.5px; color: var(--weaker); }
+.sex button { border: 0; border-radius: 999px; padding: 3px 10px; font-size: 12px; background: var(--sunken); color: var(--fg); cursor: pointer; }
+.sprev { font-size: 12px; color: var(--weaker); margin-top: 8px; }
+.sprev b { color: var(--fg); font-weight: 600; }
+.sprev code { font-size: 11.5px; background: var(--code); border-radius: 6px; padding: 1px 5px; }
+.snote { font-size: 12.5px; color: var(--weak); margin-top: 8px; }
+.sjson { margin: 0; background: var(--code); border-radius: 12px; padding: 10px 12px; font-size: 12px; overflow: auto; max-height: 360px; }
+.sval-text { color: var(--weak); }
+@media (max-width: 760px) {
+  .scard .stop { grid-template-columns: 24px minmax(0, 1fr) 30px 14px; }
+  .scard .sval { grid-column: 2 / 3; justify-content: flex-start; }
+  .scard .sbody { padding-left: 14px; }
+}
+
+.scard .stxt b .b-exp { margin-left: 6px; vertical-align: 1px; }
+.b-exp { background: transparent; color: var(--weak); box-shadow: inset 0 0 0 1px var(--border); border: 1px dashed var(--weaker); box-shadow: none; padding: 0 7px; font-size: 11px; }
+.sexp { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--weak); background: var(--sunken); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; }
+.sexp b { color: var(--fg); font-weight: 600; }
+
+/* Not set by you: the value that applies shows only as a hint, with a dashed outline. */
+.tile.implied[aria-pressed="true"] { background: var(--sunken); box-shadow: none; outline: 2px dashed var(--sec); outline-offset: -2px; }
+/* On a closed card, "Default" is a quiet note after the value, not a pill. */
+.scard .sval .b-def { background: none; padding: 0; font-weight: 400; font-size: 12px; color: var(--weaker); }
+.scard .sval { flex-direction: column; align-items: flex-end; gap: 1px; text-align: right; }
+.scard .sval .b-def { line-height: 1.2; }
+
+.scard .sval .b-def, .scard .sval .sdef-gap { display: block; height: 15px; line-height: 15px; }
+/* Space above that equals the line below, so the value sits on the card's middle line. */
+.scard .sval { padding-top: 16px; }
+
+/* Reset a section or everything; each asks first in a bar. */
+.stools .spacer, .grp .spacer { flex: 1; }
+.stools .pill svg { width: 13px; height: 13px; }
+.ghostbtn { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--weaker); font-size: 12.5px; padding: 3px 8px; border-radius: 999px; cursor: pointer; align-self: center; }
+.ghostbtn:hover { background: var(--sunken); color: var(--fg); }
+.ghostbtn svg { width: 13px; height: 13px; }
+.sconfirm { margin: 4px 0 8px; }
+
+.group .gicon { width: .9em; height: .9em; vertical-align: -.08em; margin-right: .3em; }
+
+.stools.sfoot { margin: 24px 0 8px; }
+
+/* "Only changed": a small switch, quiet until it is on. */
+.sswitch { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--weak); font-size: 12.5px; cursor: pointer; padding: 4px 2px; margin-left: auto; }
+.sswitch .knob { position: relative; width: 28px; height: 16px; border-radius: 999px; background: var(--border); transition: background .15s; }
+.sswitch .knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
+.sswitch[aria-checked="true"] { color: var(--fg); }
+.sswitch[aria-checked="true"] .knob { background: var(--sec); }
+.sswitch[aria-checked="true"] .knob::after { transform: translateX(12px); }
+/* The top row has the same height on both tabs, with or without the repository picker, so the
+   switch never moves. */
+.stools:not(.sfoot) { min-height: 40px; }
+
+/* Focus rings show for the keyboard only, in the page's accent colour. */
+button:focus:not(:focus-visible) { outline: none; }
+.seg button:focus-visible, .sswitch:focus-visible, .ghostbtn:focus-visible, .tile:focus-visible { outline: 2px solid var(--sec); outline-offset: 2px; }
+
+
+/* The default option: a faint tint of the accent, in place of a "Default" label. */
+.tile.def { background: color-mix(in srgb, var(--sunken) 88%, var(--sec)); }
+.tile.implied.def[aria-pressed="true"] { background: color-mix(in srgb, var(--sunken) 88%, var(--sec)); }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tile.def[aria-pressed="true"]:not(.implied) { background: var(--ib); }
+/* Tile text starts at the top, whatever the length of its neighbours. */
+.tile { display: flex; flex-direction: column; justify-content: flex-start; }
+
+/* Board: columns with no runs fold into a "Hidden columns" list beside the board. */
+.board-row { display: flex; gap: 16px; align-items: flex-start; }
+.board-row .board { flex: 1; min-width: 0; }
+.hidden-cols { flex: 0 0 250px; padding-top: 2px; }
+.hidden-cols summary { cursor: pointer; font-size: 13px; color: var(--weak); margin: 4px 0 12px 4px; user-select: none; }
+.hcol { display: flex; align-items: center; gap: 10px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--border); border-radius: 14px; padding: 12px 14px; margin-bottom: 8px; font-weight: 600; font-size: 14px; }
+.hcol .hico { width: 20px; height: 20px; display: inline-grid; place-items: center; color: var(--weaker); flex: 0 0 auto; }
+.hcol .hico svg { width: 16px; height: 16px; }
+.hcol .hname { flex: 1; min-width: 0; }
+.hcol .hcount { color: var(--weaker); font-weight: 400; }
+@media (max-width: 760px) {
+  .board-row { flex-direction: column; }
+  .hidden-cols { flex: 0 0 auto; width: 100%; }
+}
+/* Placeholder chips under a template setting: a click inserts one at the cursor. */
+.sph { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.sph span { font-size: 11.5px; color: var(--weaker); }
+.sph button { border: 0; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-family: var(--mono); background: var(--sunken); color: var(--fg); cursor: pointer; }
+.sph button:hover { background: var(--hover); }
+.sph button:disabled { opacity: .5; cursor: default; }
+
+/* Text setting error: a reserved line above the input, so the input never moves. */
+.serr { height: 18px; line-height: 18px; font-size: 12px; color: var(--neg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
+.stextrow .inp.bad { box-shadow: inset 0 0 0 2px var(--neg); }
+
+/* Mobile settings cards: emoji + text on the left, value + controls on the right, in one row. */
+@media (max-width: 760px) {
+  .scard .stop { grid-template-columns: 22px minmax(0, 1fr) auto 28px 14px; gap: 8px; padding: 12px; align-items: center; }
+  .scard .sval { grid-column: auto; justify-content: flex-end; padding-top: 0; max-width: 112px; }
+  .scard .sval > b { max-width: 112px; }
+  .scard .sreset, .scard .sreset-gap { width: 28px; height: 28px; }
+  .scard .sbody { padding: 12px 12px 14px 12px; }
+}
+
+/* Example and placeholder pills: same start, height and font. */
+.sex, .sph { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sex > span, .sph > span { flex: 0 0 88px; font-size: 11.5px; color: var(--weaker); }
+.sex button, .sph button { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--sunken); color: var(--fg); font-family: inherit; font-size: 12.5px; line-height: 1; cursor: pointer; }
+.sex button:hover, .sph button:hover { background: var(--hover); }
+.sex button:disabled, .sph button:disabled { opacity: .5; cursor: default; }
+
+/* Text settings: a sparkle prefix hints that an agent reads the rule. */
+.stextbox { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 12px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--border); cursor: text; }
+.stextbox:focus-within { box-shadow: inset 0 0 0 2px var(--sec); }
+.stextbox.bad { box-shadow: inset 0 0 0 2px var(--neg); }
+.stextbox .inp { flex: 1; min-width: 0; height: 100%; padding: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.stextbox .inp:focus { box-shadow: none; }
+.stextbox .spark { font-size: 14px; line-height: 1; user-select: none; }
+
+/* A text setting's value is a template: show it in the code font. */
+.scard .sval.code > b { font-family: var(--mono); font-size: 12px; }
+
+/* Placeholder pills carry a faint tint, so they read apart from preset pills. */
+.sph button { background: color-mix(in srgb, var(--sunken) 90%, var(--sec)); }
+.sph button:hover { background: var(--hover); }

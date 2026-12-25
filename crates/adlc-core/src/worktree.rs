@@ -1453,7 +1453,10 @@ fn next_step(request: &str) -> &'static str {
 fn fresh_start_setup(detached: bool, refresh: bool) -> String {
     let mut text = String::new();
     if detached {
-        text.push_str("If HEAD is detached, create and switch to a new branch at HEAD.\n");
+        let rule = crate::settings::Settings::load()
+            .map(|settings| settings.branch_name_rule)
+            .unwrap_or_default();
+        text.push_str(&crate::settings::branch_rule_sentence(&rule));
     }
     if refresh {
         text.push_str("Run `git fetch origin` in the new worktree so start sees its new base.\n");

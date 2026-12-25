@@ -7302,7 +7302,7 @@ first of these that gives a value. A run override can change it until the plan a
 |---|---|
 | `eval` | The `mutation` policy of `eval.json` (§7.5). A missing policy means `on`. An eval run reads no other source. |
 | `run` | `off` from the owner's words or `--set` for this run (§12, "Settings for one run"), until the plan approval is recorded |
-| `personal` | The personal `mutation.mode`, when it is `off` or `on`. `inherit` gives no value. |
+| `personal` | The personal `mutation.mode`, when it is set: `off` or `on`. Unset gives no value. |
 | `repository` | `mutation.mode` in `.adlc/config.json` at the run base |
 | `default` | `off` |
 
@@ -8773,8 +8773,8 @@ read it, because the gate does not check the description.
 #### `pull-request`: the guide file
 
 At the `pull-request` step, each packet and each nudge writes `pull-request-guide.md` in the run folder. The instruction
-ends with lines that name the guide file and the body file, then the owner's `pullRequest.titleRule`. These lines are
-never cut. Eval runs get neither the lines nor the file.
+ends with lines that name the guide file and the body file, then the owner's title rule line when its template differs
+from `{type}({scope}): {title-50}`. These lines are never cut. Eval runs get neither the lines nor the file.
 
 The guide holds these parts, in this order:
 
@@ -9093,12 +9093,12 @@ The instruction says how to write the title, and the guide repeats it:
 1. Follow the repository's title format, from its contributing docs or its recent merged titles.
 2. Without one, use `type(scope): summary`, in lowercase and the imperative mood, with no final period.
 3. Then apply the repository's `pullRequest.titleRule` (§12). It wins over every rule except the repository's format.
-4. Then apply the owner's personal `pullRequest.titleRule`. The repository's format and its title rule win over it: the
-   agent applies it only where it does not conflict with them.
+4. Then fill the owner's personal `pullRequest.titleRule` template best effort. The repository's format and its title
+   rule win over it: the agent applies it only where it does not conflict with them.
 
 The agent tries once and does not ask. The `pull-request` instruction ends with `Repository title rule: <text>`, then
-`Title rule: <text>`, each on its own line that is never cut. The repository's `pullRequest.titlePattern` is the only
-title rule that the check enforces.
+`Title rule: <text>` when the personal template differs from `{type}({scope}): {title-50}`, each on its own line that
+is never cut. The repository's `pullRequest.titlePattern` is the only title rule that the check enforces.
 
 Commit subjects keep the conventional commit form. The builder's brief and the `build` and `minimal` instructions say
 "Write each commit subject as `type(scope): summary`." The title rules never reach a planner or builder brief.
@@ -9106,11 +9106,15 @@ Commit subjects keep the conventional commit form. The builder's brief and the `
 Two more rules shape commit subjects:
 
 - The repository's `commit.subjectPattern` (§12): a regular expression that each commit subject must match.
-- The owner's personal `commit.subjectRule` (§12): a sentence that the agent applies after the conventional form. It
-  never removes the type, the scope or the colon. The repository's pattern wins over it.
+- The owner's personal `commit.subjectRule` (§12): a template that the agent fills best effort, such as
+  `{type}({scope}): {title-50} {emoji}` or `{type}({scope}): {title-50} ({ticket-id})`. The placeholders are `{type}`,
+  `{scope}`, `{emoji}`, `{title-N}` and `{ticket-id}`. `{type}` is the commit type such as `feat` or `fix`; `{scope}`
+  is the scope such as `dashboard`. The core does not refuse a commit whose subject differs from the template. The
+  repository's pattern wins over it.
 
 The builder's brief, and the instruction of each step other than `pull-request`, end with a `Commit subject pattern:`
-line and a `Commit subject rule:` line, when they are set.
+line when one is set, and a `Commit subject template:` line when the personal template differs from the default
+`{type}({scope}): {title-50}`.
 
 Before the check of each `done`, the core reads the commits from the run base to HEAD. It leaves out merge commits and
 the commits that already left the machine or that a statement covers: the subject commit of each statement, the pushed
@@ -12421,7 +12425,8 @@ a control character other than a newline or a tab, `command` opens the harness w
 the owner to send `/adlc-next` with the request there. When the folder path is not UTF-8 or holds a control character,
 `command` is null and the text names the folder.
 For a fresh start from a merged branch, the instructions create a branch in a detached managed worktree before
-`start`. If the local tracking ref is stale, the instructions refresh it after the move.
+`start`, named by `branch.nameRule` (§12). If the local tracking ref is stale, the instructions refresh it after the
+move.
 
 The tests are in [`worktree.rs`](../crates/adlc-next/tests/it/worktree.rs). The
 [serve vectors](../conformance/vectors/adapter/serve.jsonl) pin the replies without an origin.
@@ -12430,6 +12435,13 @@ The tests are in [`worktree.rs`](../crates/adlc-next/tests/it/worktree.rs). The
 
 `adlc-next settings` prints the settings and ready-made question arguments as JSON.
 `adlc-next settings set <key> <value>` changes a personal choice. It needs no run and no engine.
+`adlc-next settings unset <key>` removes the key from the personal settings file, so its repository value or default
+applies again.
+
+- It removes a section that has no keys left, and keeps the order of the other keys.
+- A key that the file does not hold gives `unchanged:true` and leaves the file as it is.
+- An unknown key refuses `setting-unknown`.
+- A policy lock refuses `setting-locked`, unless the default of the key is the locked value.
 
 **The settings skill.** The skill `adlc-next-user-config` is the one entry point for the settings flow.
 
@@ -12466,8 +12478,10 @@ ends with ` (deleted)`. Linux reports that path after the running binary was rep
 the working tree's `.adlc/config.json` and its policy file. Without a section, the table shows level `strict` with
 source `default`, and `person` for every human gate. An invalid section refuses `config` and names the key to fix.
 
-**Text settings.** `pullRequest.titleRule`, `pullRequest.descriptionRule`, `branch.nameRule`, `session.titleRule` and
-`task.nameRule` have no options.
+**Text settings.** `pullRequest.titleRule`, `pullRequest.descriptionRule`, `branch.nameRule`, `commit.subjectRule`,
+`session.titleRule` and `task.nameRule` have no options. A template setting rejects a `{…}` token that is not one of
+its placeholders. The `settings` JSON lists each text setting's `placeholders` as `{token, hint}` and `agentic`, true
+when the agent fills the template and false when the core fills it.
 
 - Their question allows a typed answer only.
 - Their `apply.args` end with the placeholder `<text>`.
@@ -13295,14 +13309,14 @@ that page, so the terminal does not guess a link from the branch name. JSON does
 **The Run time column.** Run time shows the run's age: the time since the run's first event, `started`.
 
 - An open run shows the elapsed time from `started` to now. A done run shows the elapsed time from `started` to
-  `finished`.
+  `finished`. A stopped run shows the elapsed time from `started` to its stop time, `times.stopped`.
 - It uses the same form as In step, such as `45s`, `19m`, `1h 5m` or `2d 3h`.
 - It shows `--` when `started` is unknown, or when a done run has no finish time.
 - The widest selected cell sets the column width. In the live view, this includes rows selected before screen clipping.
   The header takes at least eight cells.
 - Run time is the first column that narrow terminals drop. It returns only when its full width fits.
 - It has no yellow or red. Only In step marks a slow step.
-- The JSON has no field of its own for it. `times.started` and `times.finished` give it.
+- The JSON has no field of its own for it. `times.started`, `times.finished` and `times.stopped` give it.
 
 A harness can show a timer of its own that counts something else, such as the time since the owner's last message. So
 In step, Run time and a harness timer can all show different values.
@@ -18220,7 +18234,7 @@ artifacts"):
 | `every` | ●●● | for every plan |
 
 - The level that `start` sets with `diagram` (`adlc-next start --diagram <level>`) wins for that run. Then the
-  personal value wins, then the run base's `planReview.diagram`. The default is `off`. An eval run is always `off`.
+  personal value wins, then the run base's `planReview.diagram`. The default is `complex`. An eval run is always `off`.
 - At `plan` and `questions`, before any approval request of the run, a planner dispatch instruction asks the agent to
   add the diagram task to the planner's brief. The planner returns a Markdown list under `Plan diagram`, with the
   headings `Parts`, `Flows` and `Changes`, or `No plan diagram`. It draws no diagram and writes no file.
@@ -21157,7 +21171,7 @@ Known limits:
   `owner`. Plan approval through the prompt is different; see its known limits.
   `source: prompt` is a record, not a proof.
 - The prompt notifies the person only as the harness does. Without either capability, the packet keeps the chat path,
-  and the core's own notifications (§12, "Notifications") apply when the owner turns on `notify.waiting`.
+  and only the harness's own notifications reach the person.
 
 ##### Plan approval in the chat under Claude Code
 
@@ -21290,8 +21304,7 @@ documentation (`cursor.com/docs/hooks`):
 - **Its own shape.** `AskQuestion` has another input shape than `AskUserQuestion`. The core then needs a rendering for
   that shape, named by `tool`.
 
-Without the capability, a Cursor run asks in plain chat text. The person gets the core's own notification only when
-they turned on `notify.waiting`.
+Without the capability, a Cursor run asks in plain chat text.
 
 #### The Claude Code adapter
 
@@ -32834,25 +32847,40 @@ Examples for each level:
 | `planReview.team` | boolean | `false` |
 | `approval.express` | boolean | `false` |
 | `review.autofix` | `high`, `medium`, `low` | `medium` |
-| `mutation.mode` | `inherit`, `off`, `on` | `inherit` |
-| `planReview.diagram` | `off`, `complex`, `most`, `every` | unset |
+| `mutation.mode` | `off`, `on` | `off` |
+| `planReview.diagram` | `off`, `complex`, `most`, `every` | `complex` |
 
 - `pullRequest.hold`: `true` finishes the run after certification, without a pull request.
 - `worktree.mode`: the core reads it. Not built yet: the behaviour of each mode.
 - `owner.away`: the core takes due planning recommendations.
 - `planReview.team`: the core opens the plan for team review before approval.
 - `planReview.diagram`: how often the planner draws the plan diagram (§7.2, "Packet field: `planDiagram`"). Unset,
-  the run base's `planReview.diagram` applies.
+  the run base's `planReview.diagram` applies, then `complex`.
 - `approval.express`: the core may approve a plan without risk (§6).
 - `review.autofix`: the autofix level, the lowest severity that the review verifier checks and the fixer fixes (§6,
   "Review: rounds"). `start` fixes it for the run.
-- `mutation.mode`: whether the mutation step runs mutants (§6, "Mutation: off"). `inherit` takes the run base's
-  `mutation.mode`. When the working tree's config sets `mutation.mode`, `settings` adds a note with the value that
-  `inherit` takes.
+- `mutation.mode`: whether the mutation step runs mutants (§6, "Mutation: off"). Unset, the run base's
+  `mutation.mode` applies, then `off`.
 
 The settings JSON lists each personal key with title, meaning, labelled and described options, default, current,
 source and `lockedBy`. It lists `pullRequest.hold`, `worktree.mode` and `owner.away` first. Then it lists
 `planReview.team`, `approval.express` and `review.autofix`, then the more personal keys.
+
+Each setting also carries the fields that a settings view uses. The skill flow does not read them.
+
+| Field | Value |
+|---|---|
+| `group` | The id of the setting's group in the top-level `groups` list |
+| `tags` | Hidden words that also find the setting in a search, such as `diagram` for `pullRequest.artifacts` |
+| `examples` | Presets to pick for a text setting. A setting with options has none |
+| `placeholders` | The placeholder tokens of a template setting as `{token, hint}`. Empty for a setting with no template |
+| `agentic` | `true` when the agent fills the template, `false` when the core fills it |
+| `summary` | What the setting does at its default, in one to three sentences. A view shows it in place of `meaning`, which stays the question that the settings flow asks |
+| `experimental` | `true` for a setting whose options and effect may change in a later version: `mutation.mode` |
+| `phase` | When the setting acts: `{short, label, steps}`. For steps, the phase comes from the step-to-phase table ("Phases in titles"), such as `P5` and `P5 • Review`, or `P1–P5` and `P1 • Plan to P5 • Review` across phases. A setting that acts mostly in some phases adds where else it acts to the label, as `humanGates.level` with `P1 • Plan, and handovers in any phase`. A setting that acts as the run starts has `P0` (`P0 • Start`); one that affects only the app UI or notifications has `UI`; one that acts in any phase has `Any`. Those have no steps |
+
+The top-level `groups` lists each group as `{id, title, keys}`, in the order that a view shows them. `keys` lists the
+group's settings in the order that a view shows them, which may differ from the order of the settings list.
 
 Sources are `default`, `repository`, `personal` and `organisation`, in increasing precedence.
 
@@ -33023,12 +33051,12 @@ policies (§7.5). Eval runs use the built-in session title rule, whatever the pe
 | `pullRequest.issueComment` | boolean | `false` |
 | `pullRequest.artifacts` | `off`, `complex`, `most`, `every` | unset |
 | `pullRequest.description` | `update`, `keep` | `keep` |
-| `pullRequest.titleRule` | text | empty |
+| `pullRequest.titleRule` | text with `{type}`, `{scope}`, `{emoji}`, `{title-N}`, `{ticket-id}` | `{type}({scope}): {title-50}` |
 | `pullRequest.descriptionRule` | text | empty |
-| `commit.subjectRule` | text | empty |
-| `branch.nameRule` | text | empty |
-| `session.titleRule` | text with `{label}`, `{request}`, `{repo}`, `{run}` | `{label}` |
-| `task.nameRule` | text with `{label}`, `{request}`, `{repo}`, `{run}` | `{label}` |
+| `commit.subjectRule` | text with `{type}`, `{scope}`, `{emoji}`, `{title-N}`, `{ticket-id}` | `{type}({scope}): {title-50}` |
+| `branch.nameRule` | text with `{git-username}`, `{whoami}`, `{ticket-id}`, `{title-N}` | `{git-username}/{ticket-id}` |
+| `session.titleRule` | text with `{ticket-id}`, `{phase}`, `{wait}`, `{pr}`, `{label}`, `{request}`, `{repo}`, `{run}` | `{label}` |
+| `task.nameRule` | text with `{ticket-id}`, `{phase}`, `{wait}`, `{pr}`, `{label}`, `{request}`, `{repo}`, `{run}` | `{label}` |
 | `questions.level` | `default`, `close-calls`, `every-choice` | `default` |
 | `questions.agentAnswers` | boolean | `true` |
 | `notify.waiting` | boolean | `false` |
@@ -33047,18 +33075,29 @@ policies (§7.5). Eval runs use the built-in session title rule, whatever the pe
   run (§6, "`pull-request`: an earlier description"). `keep`, the default, keeps the
   authors' text. `update` lets the run rewrite it. The core never asks the owner. A stored `ask` reads as unset. The
   footer block is written in every case.
-- `pullRequest.titleRule`: the `pull-request` instruction ends with `Title rule: <text>`, on its own line that is never
-  cut. The repository's `pullRequest.titleRule` wins over it. The rule applies to the pull request title only. It never reaches a planner or builder brief, the `minimal`
-  instruction or a commit subject (§6, "`pull-request`: the title and commit subjects").
+- `pullRequest.titleRule`: a template for pull request titles, filled best effort by the agent. The `pull-request`
+  instruction ends with a `Title rule:` line when the template differs from `{type}({scope}): {title-50}`, on its own
+  line that is never cut. `{title-N}` is a short title that fits N characters. An empty value goes back to
+  `{type}({scope}): {title-50}`. The repository's `pullRequest.titleRule` wins over it. The template applies to the
+  pull request title only. It never reaches a planner or builder brief, the `minimal` instruction or a commit subject
+  (§6, "`pull-request`: the title and commit subjects").
 - `pullRequest.descriptionRule`: the guide file of the `pull-request` step quotes it under "The owner's description
   rule", as data about the description. It never removes a heading of the repository's template.
-- `commit.subjectRule`: the builder's brief and the instruction of each step other than `pull-request` end with
-  `Commit subject rule: <text>`. The repository's `commit.subjectPattern` wins over it (§6, "`pull-request`: the title
+- `commit.subjectRule`: a template for commit subjects, filled best effort by the agent. The builder's brief and the
+  instruction of each step other than `pull-request` end with a `Commit subject template:` line when it differs from
+  `{type}({scope}): {title-50}`. `{title-N}` is a short title that fits N characters. An empty value goes back to
+  `{type}({scope}): {title-50}`. The repository's `commit.subjectPattern` wins over it (§6, "`pull-request`: the title
   and commit subjects").
-- `branch.nameRule`: the core reads and validates it. Not built yet: how a run names a branch that it creates.
-- `session.titleRule`: fills the label inside each root session title (§8). An explicit empty string turns title
-  updates off.
-- `task.nameRule`: fills the OpenChamber worktree task name (§8). An explicit empty string turns task names off.
+- `branch.nameRule`: a template for new branch names, filled best effort by the agent using `{git-username}`,
+  `{whoami}`, `{ticket-id}` or `{title-N}`. Branch names use lowercase letters and dashes between words: `{title-N}`
+  is a kebab-case title that fits N characters, and `{ticket-id}` keeps its case. It appears in worktree hand-off
+  messages and in the suggested branch name after a retroactive-on-default-branch refusal. An empty value goes back
+  to `{git-username}/{ticket-id}`.
+- `session.titleRule`: fills each root session title (§8). A rule with `{ticket-id}`, `{phase}`, `{wait}` or `{pr}` is
+  the whole title template. Without those tokens, the rule fills the label inside the standard title. An explicit
+  empty string turns title updates off.
+- `task.nameRule`: fills the OpenChamber worktree task name (§8). It follows the same template rules as
+  `session.titleRule`. An explicit empty string turns task names off.
 - `questions.level`: the planner brief at `plan` and `questions` adds one sentence. Core-owned questions and the steps
   that signals schedule do not change.
   - `close-calls`: the planner asks only questions without a clear recommended answer. It records the other choices
@@ -33080,17 +33119,28 @@ value clears the rule.
 
 - A missing `session.titleRule` uses `{label}`.
 - `adlc-next settings set session.titleRule ""` writes the explicit opt-out.
-- Other placeholders, including `{step}`, refuse `setting-value`.
+- Other placeholders, including `{step}`, refuse `setting-value`. The allowed placeholders are `{ticket-id}`,
+  `{phase}`, `{wait}`, `{pr}`, `{label}`, `{request}`, `{repo}` and `{run}`.
 - `{request}` is the scrubbed first line of the request, without backticks.
-- `{label}` uses the Linear key of a [named Linear issue](#a-named-linear-issue), else the first `#N` or GitHub
-  issue URL in the request, shown as `#N`. The ticket title follows when known. Without an issue, it is the ticket
-  title. Before the plan writes the ticket, or when the ticket cannot be read in
-  time, it is about six scrubbed words from the request.
+- `{ticket-id}` is the Linear key of a [named Linear issue](#a-named-linear-issue), else the first `#N` or GitHub
+  issue URL in the request, shown as `#N`. It is empty when the request names no issue.
+- `{phase}` is the phase of the open step (below), such as `P4 Build`. At the end it is `P5 ✅`, `P5 ⚠️` or
+  `Stopped`.
+- `{wait}` is `⏳` while the run waits for a person, else empty.
+- `{pr}` is `#N` once the run has a pull request, else empty.
+- `{label}` uses the ticket title when known, else about six scrubbed words from the request. In a template without
+  the split tokens, `{label}` instead starts with the issue, as below.
+- The label also knows the repository folder name, `{repo}`, and the run id, `{run}`.
 
-A title is `[⏳ ][<issue> · ]<state> · <label>`. When the label starts with `#N` or an upper-case Linear key, the
-issue goes first and the rest of the label goes last. While the run is open, the state is the phase of the open step (below), its wait and its round. While one builder writes the tests and the
-code, the open `test-first` step shows `P4 Build`; the `stepPhase` and the other places that read the table keep
-`P3 Test`.
+A rule with `{ticket-id}`, `{phase}`, `{wait}` or `{pr}` is the whole title template. The core fills its tokens,
+puts a space between tokens written side by side, drops empty `[]` and `()`, collapses spaces and trims the result.
+The title fits 80 characters with `…`.
+
+A rule without those tokens fills only the label. The title is then `[⏳ ][<issue> · ]<state> · <label>`. When the
+label starts with `#N` or an upper-case Linear key, the issue goes first and the rest of the label goes last. While
+the run is open, the state is the phase of the open step (below), its wait and its round. While one builder writes
+the tests and the code, the open `test-first` step shows `P4 Build`; the `stepPhase` and the other places that read
+the table keep `P3 Test`.
 
 | State | Title |
 |---|---|
@@ -33160,24 +33210,25 @@ The actions of child session titles (§7.2, "Packet field: `dispatch`"):
 
 - A missing `task.nameRule` uses `{label}`. Its placeholders are those of `session.titleRule`.
 - `adlc-next settings set task.nameRule ""` turns task names off.
-- The name is the filled rule, then ` · PR #N` once the run's pull request is recorded, such as
-  `#242 · Export rows · PR #470`.
-- The name changes only when the label or the pull request changes, not at each step.
-- Names fit 80 characters. The core shortens the label with `…`, never the pull request.
+- A rule without the split tokens is the filled label, then ` · PR #N` once the run's pull request is recorded, such
+  as `#242 · Export rows · PR #470`. A rule with `{ticket-id}`, `{phase}`, `{wait}` or `{pr}` is the whole name, and
+  the core adds no suffix.
+- The name changes only when the label, the title tokens or the pull request change, not at each step.
+- Names fit 80 characters. The core shortens the label with `…`; a full template is shortened at its end.
 
 #### Notifications
 
-With `notify.waiting` on, in a real run, the core sends one notification for each of these events:
+With `notify.waiting` on, in a real run, the core sends a notification when the run ends:
 
-- The run starts waiting for its owner or an engineer: a planning or intent question, plan approval, team review or
-  a handover.
 - The run finishes.
+- The run stops abruptly: the owner stops it, a handover answer stops it, or the core ends it at an unresolved failure.
 
-The core does not repeat a notification while the same questions stay open. A stop sends no notification.
+The core sends no notification when a run waits for its owner or an engineer. The harness shows its own notifications
+for questions. The core sends at most one notification for each end of a run.
 
 - The title is `adlc-next: <repository folder name>`.
-- The text is the ticket title, then `waits for <what>` or `finished`. Before the plan, the request's first line
-  replaces the ticket title. The core shortens the text like `sessionTitle`.
+- The text is the ticket title, then `finished` or `stopped`. Before the plan, the request's first line replaces the
+  ticket title. The core shortens the text like `sessionTitle`.
 - A notification never includes question text, code, paths or command output.
 
 The core delivers a notification in the first way that applies:
@@ -33203,16 +33254,17 @@ moment and whether the core sent it. State keeps the last notified moment.
 
 #### Settings errors
 
-The core refuses `settings-invalid`, naming the file and the key to fix, for:
+The core refuses `settings-invalid`, naming the file to fix, for:
 
 - an unreadable file;
 - invalid JSON;
 - a duplicate key at the top level or in a touched section;
 - a non-object;
-- a non-boolean `pullRequest.hold`;
-- an invalid `worktree.mode`;
-- an invalid `owner.away`;
-- an invalid `review.autofix`.
+- a section that is not an object.
+
+A bad value of one personal setting does not refuse. That setting reads as unset, so its default or repository value
+applies, and the other settings still work. This includes old values such as `ask` for `pullRequest.description` and
+`inherit` for `mutation.mode`.
 
 | Case | Refusal | The refusal names |
 |---|---|---|
