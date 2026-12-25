@@ -59,6 +59,8 @@ struct Shared {
     changed: Condvar,
     /// A folder to read the page files from on each request, for work on the page itself.
     assets: Option<PathBuf>,
+    /// The harnesses installed when the dashboard started: see [`installed_harnesses`].
+    harnesses: Value,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -119,6 +121,7 @@ pub fn run(options: Options) -> io::Result<()> {
         assets: std::env::var_os("ADLC_DASHBOARD_ASSETS")
             .map(PathBuf::from)
             .filter(|path| path.is_dir()),
+        harnesses: installed_harnesses(),
     });
     {
         let shared = Arc::clone(&shared);
@@ -232,7 +235,14 @@ fn collector(shared: &Shared) {
                 }
                 opencode::apply(&mut view.runs, &known);
                 opencode::apply(&mut recent, &known);
-                let value = snapshot_json(&view, &recent, &known, all, &shared.options.cwd);
+                let value = snapshot_json(
+                    &view,
+                    &shared.harnesses,
+                    &recent,
+                    &known,
+                    all,
+                    &shared.options.cwd,
+                );
                 let rows = view.runs.into_iter().chain(recent).collect();
                 Some((value, rows))
             }
@@ -474,29 +484,30 @@ fn logo(cwd: &Path) -> (String, Option<PathBuf>, Option<String>) {
     }
 }
 
-/// The harnesses that can start a new request on this computer, and why one cannot.
-fn harnesses(apps: Apps) -> Value {
-    let server = opencode::server().is_some();
-    let why_server = (!server).then_some("Start OpenCode first: no OpenCode server answers.");
-    json!([
-        {"id": "opencode", "label": "OpenCode", "available": server, "why": why_server},
-        {
-            "id": "openchamber",
-            "label": "OpenChamber",
-            "available": server && apps.openchamber,
-            "why": if !apps.openchamber { Some("OpenChamber is not installed.") } else { why_server },
-        },
-        {
-            "id": "claude",
-            "label": "Claude Code",
-            "available": on_path("claude"),
-            "why": (!on_path("claude")).then_some("Claude Code is not installed."),
-        },
-    ])
+/// The harnesses installed on this computer, which can start a new request, in the order the
+/// page offers them. The dashboard looks once, when it starts. OpenChamber comes first: it is
+/// the default.
+fn installed_harnesses() -> Value {
+    let all = [
+        ("openchamber", "OpenChamber", openchamber_installed()),
+        (
+            "opencode",
+            "OpenCode",
+            on_path("opencode") || opencode_app_installed(),
+        ),
+        ("claude", "Claude Code", on_path("claude")),
+    ];
+    Value::Array(
+        all.into_iter()
+            .filter(|(_, _, installed)| *installed)
+            .map(|(id, label, _)| json!({"id": id, "label": label}))
+            .collect(),
+    )
 }
 
 fn snapshot_json(
     view: &super::Dashboard,
+    harnesses: &Value,
     recent: &[Row],
     infos: &BTreeMap<String, opencode::Info>,
     all: bool,
@@ -540,7 +551,7 @@ fn snapshot_json(
         "hidden": view.hidden,
         "runs": runs,
         "recent": recent,
-        "harnesses": harnesses(apps),
+        "harnesses": harnesses,
         "logo": logo,
         "platform": std::env::consts::OS,
     })
@@ -1045,7 +1056,19 @@ fn new_request(shared: &Shared, body: &Value) -> (bool, String, Option<String>) 
             None,
         );
     }
-    match body["harness"].as_str().unwrap_or("opencode") {
+    let harness = body["harness"].as_str().unwrap_or("openchamber");
+    let installed = shared.harnesses.as_array().is_some_and(|list| {
+        list.iter()
+            .any(|known| known["id"].as_str() == Some(harness))
+    });
+    if !installed {
+        return (
+            false,
+            "That harness is not installed on this computer. Choose another one.".into(),
+            None,
+        );
+    }
+    match harness {
         "claude" => {
             let folder = match actions::fresh_main_checkout(&common) {
                 Ok(folder) => folder,

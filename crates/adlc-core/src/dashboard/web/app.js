@@ -437,7 +437,7 @@
           <div id="view"></div>
         </main>
       </div>
-      <button class="pill pri fab" data-act="new">${ic('plus')}New</button>
+      <button class="pill pri fab" data-act="new" id="fab">${ic('plus')}New</button>
       <div id="drawer-root"></div>
       <div id="sheet-root"></div>`;
     $('#q').value = S.q;
@@ -454,6 +454,8 @@
     drawDrawer();
     drawTitle();
     drawTheme();
+    const fab = $('#fab');
+    if (fab) { fab.disabled = !canStart(); fab.title = canStart() ? '' : NO_HARNESS; }
     drawConn();
   }
 
@@ -504,7 +506,7 @@
     const older = (hidden.done || 0) + (hidden.stopped || 0) + (hidden.abandoned || 0);
     side.innerHTML = `
       <div class="logo">${logo}<span>ADLC</span></div>
-      <button class="pill pri" data-act="new" style="align-self:flex-start;margin:0 0 16px">New request ${ic('plus')}</button>
+      <button class="pill pri" data-act="new" ${newAttrs()} style="align-self:flex-start;margin:0 0 16px">New request ${ic('plus')}</button>
       ${nav('all', 'list', 'All runs')}
       ${GROUPS.filter((g) => g.id !== 'abandoned' || c.abandoned).map((g) => nav(g.id, g.icon, g.name)).join('')}
       ${repos.length > 1 ? `<div class="lab">Repositories</div>${repos.map((r) => (() => {
@@ -615,7 +617,7 @@
       <div class="qh">All quiet</div>
       <div class="qd">No run is working or waiting for you.${rows ? ' Your latest runs:' : ''}</div>
       ${rows ? `<div class="qrows">${rows}</div>` : ''}
-      <div class="qacts"><button class="pill pri" data-act="new">${ic('plus')}New request</button>${older ? `<button class="more" data-act="older">Show all ${older} older runs</button>` : ''}</div>
+      <div class="qacts"><button class="pill pri" data-act="new" ${newAttrs()}>${ic('plus')}New request</button>${older ? `<button class="more" data-act="older">Show all ${older} older runs</button>` : ''}</div>
     </div>`;
   }
 
@@ -832,6 +834,151 @@
   }
   const closeSheet = () => { $('#sheet-root').innerHTML = ''; };
 
+  // ---------- the request field's hint: 120 lines, two a day ----------
+  // Each half day (until 12:00 and until midnight, local time) shows one line. The order is a
+  // shuffle that a 60-day cycle seeds, so every tab agrees and no line repeats for 60 days.
+  const HINTS = [
+    "What should change?",
+    "Add a dark mode toggle",
+    "Fix the flaky login test",
+    "Show a spinner while loading",
+    "Export the report to CSV",
+    "Fix the typo in the welcome email",
+    "Rename a confusing function",
+    "Test the date parser",
+    "Let people undo a delete",
+    "Remember the last search",
+    "Add a search shortcut",
+    "Improve the empty state",
+    "Make errors say what to do",
+    "Speed up the dashboard",
+    "Remove a stale feature flag",
+    "Add alt text to images",
+    "Sort the table by date",
+    "Warn when config is missing",
+    "Replace a deprecated library",
+    "Retry failed payments",
+    "Split the big settings file",
+    "Show times in local time",
+    "Paginate the activity feed",
+    "Close the menu after a tap",
+    "Confirm before deleting",
+    "Translate onboarding to Spanish",
+    'Say "Copied" on copy',
+    "Add a health check",
+    "Cache avatar images",
+    "Keep form values after errors",
+    "Document how to run tests",
+    "Show who edited last",
+    "Cap uploads at 10 MB",
+    "Show focus outlines",
+    "Fix charts in dark mode",
+    'Add "last updated" to pages',
+    "Remove unused CSS",
+    "Start weeks on Monday",
+    "Rate-limit signups",
+    "Badge unread notifications",
+    "Open comment links in new tabs",
+    "Test the empty cart",
+    "Return 404 for missing items",
+    'Add "copy link" to sharing',
+    "Wrap long names",
+    "Add a dry-run flag",
+    "Show import progress",
+    "Make logout easier to find",
+    "Validate the invite form",
+    "Keep toasts longer",
+    "Index the orders query",
+    "Show the app version",
+    "Make the sidebar collapsible",
+    "Update the changelog",
+    "Run tests in parallel",
+    'Add "resend code" to login',
+    "Remove stray console logs",
+    "Stick the table header",
+    "Filter archived items",
+    "Brand the 500 page",
+    "Time out slow webhooks",
+    "Preview before publishing",
+    "Let people skip onboarding",
+    "Test the leap year bug",
+    "Show the right currency",
+    "Paste a GitHub issue link",
+    "Paste a Linear key, like ABC-12",
+    "Fix what bugged you today",
+    "Make the flaky test behave",
+    "Rename the squinty function",
+    "Describe the bug to a friend",
+    "Make Friday easier",
+    "Turn a TODO into a PR",
+    "Delete some code",
+    "Make an error less scary",
+    "Pay off a little tech debt",
+    "Make a slow page snappier",
+    "Fix the bug you work around",
+    "Make onboarding feel welcoming",
+    "Make a lying test honest",
+    "What did users ask for twice?",
+    "Make a button say what it does",
+    "Tidy the file nobody opens",
+    "Make the happy path happier",
+    "Teach the app a new shortcut",
+    "Make empty states less lonely",
+    "Fix the warning we all ignore",
+    "Make something delightfully fast",
+    "Write the test you wish existed",
+    "Make the logs useful",
+    "Remove a step from a workflow",
+    "Make dark mode darker",
+    "Fix that one edge case",
+    "Make the error page kinder",
+    "One free afternoon: fix what?",
+    "Make the README true again",
+    "Shave a second off the build",
+    "Name that magic number",
+    "Make loading worth the wait",
+    "Leave it nicer than you found it",
+    "Paste a pull request link",
+    "Add an offline banner",
+    "Debounce the search input",
+    "Lazy-load heavy images",
+    "Show a password strength meter",
+    "Add a print style for invoices",
+    "Trim whitespace in form fields",
+    "Log slow database queries",
+    "Add a 'mark all as read' button",
+    "Make tables work on phones",
+    "Retry the flaky upload",
+    "Fix the tab order in forms",
+    "Make the 404 page helpful",
+    "Unbreak the build on Windows",
+    "Make the docs search find things",
+    "Hug a legacy module gently",
+    "Make the cache forget stale data",
+    "Give the CLI a --help that helps",
+    "Make the first run feel magic",
+    "Ship the tiny fix you postponed",
+  ];
+  function hintNow(date = new Date()) {
+    const day = Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
+    const slot = day * 2 + (date.getHours() >= 12 ? 1 : 0);
+    const cycle = Math.floor(slot / HINTS.length);
+    let seed = (cycle * 2654435761) >>> 0;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const order = HINTS.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    return HINTS[order[slot % HINTS.length]];
+  }
+
   // ---------- confirmation and input bars ----------
   function setBar(bar) {
     S.bar = bar;
@@ -853,7 +1000,7 @@
       el.innerHTML = `<div class="bar"><label class="prefixed"><textarea id="bar-input" rows="1" placeholder="Message ${esc(ids)}…" aria-label="Message"></textarea></label><button class="pill sm pri" data-act="yes" disabled>Send</button><button class="pill sm" data-act="no">Cancel</button></div>`;
     } else if (bar.kind === 'new') {
       const repos = (S.snap.repos || []).filter((r) => r.found && !r.temporary);
-      el.innerHTML = `<div class="bar"><span class="selwrap"><select class="sel" id="bar-repo" aria-label="Repository">${repos.map((r) => `<option value="${esc(r.commonDir)}" ${r.commonDir === bar.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>${ic('chevron')}</span>${harnessPicker()}<label class="prefixed" title="Starts a fresh session in main, fast-forwarding main to the latest origin default branch when it can, then receives /adlc-next followed by your text"><span class="prefix">/adlc-next</span><textarea id="bar-input" rows="1" placeholder="What should change?" aria-label="Request for /adlc-next"></textarea></label><button class="pill sm pri" data-act="yes" disabled>Start</button><button class="pill sm" data-act="no">Cancel</button></div>`;
+      el.innerHTML = `<div class="bar"><span class="selwrap"><select class="sel" id="bar-repo" aria-label="Repository">${repos.map((r) => `<option value="${esc(r.commonDir)}" ${r.commonDir === bar.repo ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>${ic('chevron')}</span>${harnessPicker()}<label class="prefixed" title="Starts a fresh session in main, fast-forwarding main to the latest origin default branch when it can, then receives /adlc-next followed by your text"><span class="prefix">/adlc-next</span><textarea id="bar-input" rows="1" placeholder="${esc(hintNow())}" aria-label="Request for /adlc-next"></textarea></label><button class="pill sm pri" data-act="yes" disabled>Start</button><button class="pill sm" data-act="no">Cancel</button></div>`;
     }
     const input = $('#bar-input');
     if (input) {
@@ -867,10 +1014,15 @@
     else el.querySelector('[data-act="yes"]')?.focus();
   }
 
+  // New requests need a harness on this computer. Without one, the buttons stay off.
+  const NO_HARNESS = 'Install OpenChamber, OpenCode or Claude Code to start requests from here.';
+  const canStart = () => !!(S.snap && (S.snap.harnesses || []).length);
+  const newAttrs = () => (canStart() ? '' : `disabled title="${esc(NO_HARNESS)}"`);
+
   // The harness that starts a new request. The choice stays in this browser. The native select
   // keeps its text-only options; the closed field overlays the selected harness icon as a mask.
   function harnessPicker() {
-    const list = (S.snap.harnesses || []).filter((h) => h.available);
+    const list = S.snap.harnesses || [];
     if (!list.length) return '';
     const saved = localStorage.getItem('adlc-harness');
     const chosen = list.some((h) => h.id === saved) ? saved : list[0].id;
@@ -955,6 +1107,7 @@
   function act(kind, list) {
     list = list || targets();
     if (kind === 'new') {
+      if (!canStart()) { say(NO_HARNESS, true); return; }
       const cur = byId(S.cur);
       const usable = (S.snap.repos || []).filter((r) => r.found && !r.temporary);
       const pick = [S.repo, cur && cur.commonDir].find((dir) => dir && usable.some((r) => r.commonDir === dir));
