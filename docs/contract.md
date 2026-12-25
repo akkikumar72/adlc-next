@@ -33089,8 +33089,8 @@ policies (§7.5). Eval runs use the built-in session title rule, whatever the pe
   `{type}({scope}): {title-50}`. The repository's `commit.subjectPattern` wins over it (§6, "`pull-request`: the title
   and commit subjects").
 - `branch.nameRule`: a template for new branch names, filled best effort by the agent using `{git-username}`,
-  `{whoami}`, `{ticket-id}` or `{title-N}`. Branch names use lowercase letters and dashes between words: `{title-N}`
-  is a kebab-case title that fits N characters, and `{ticket-id}` keeps its case. It appears in worktree hand-off
+  `{whoami}`, `{ticket-id}` or `{title-N}`. The rule's other text stays as it is: `{title-N}` is a kebab-case title
+  that fits N characters, and `{ticket-id}` keeps its case. It appears in worktree hand-off
   messages and in the suggested branch name after a retroactive-on-default-branch refusal. An empty value goes back
   to `{git-username}/{ticket-id}`.
 - `session.titleRule`: fills each root session title (§8). A rule with `{ticket-id}`, `{phase}`, `{wait}` or `{pr}` is
@@ -33964,6 +33964,23 @@ Before it returns a packet, the core refuses with `signals-state` when:
 A run that an older core saved under a renamed name refuses `run-saved-names` first (§13, "Renamed saved names").
 
 A new run does not need statements yet. Full `done` checks also verify the signal digests and the base.
+
+#### Repository changes from the dashboard
+
+The web dashboard's Repository tab edits the settings of `.adlc/config.json` as drafts. It never writes the file. The
+core names the control of each key, its phase and the typed default, in
+[`repo_settings.rs`](../crates/adlc-core/src/dashboard/repo_settings.rs).
+
+- The page sends the drafts as one JSON merge patch (RFC 7396): only the changed keys, `null` for a key that goes back
+  to its default.
+- `POST /api/settings/repository/preview` merges the patch into the config at the tip of origin's default branch,
+  which runs read (§6, "The run's config"). It returns each change in words, the line diff, the problems that the run
+  readers and the controls find, and the request text. Removing a key that the file lacks leaves no empty section.
+- The request starts only when the preview has no problem. It is a new request, as the dashboard's New request starts
+  it, with the text `Update .adlc/config.json in <repository> by merging exactly this change, as a JSON merge patch:
+  a null removes the key. Change nothing else.` and the patch, pretty-printed in a `json` code block.
+- The run changes a trust root, so it raises `trust-root-change` (§5). The new values apply to runs only after its pull
+  request merges.
 
 #### Dashboard
 

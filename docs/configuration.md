@@ -580,7 +580,12 @@ adlc-next settings unset owner.away
 ```
 
 The web dashboard also has a settings page, at `/settings/you`. It shows each setting with its value and its default,
-and you can change or reset it there. It also shows the settings of each repository, read-only.
+and you can change or reset it there.
+
+Its Repository tab shows the settings of each repository, grouped by phase, with a form for each one. A change there
+does not write the file. **Review and request** shows your changes, the line diff of `.adlc/config.json` and any
+problem. It then starts an `/adlc-next` request that applies them as a JSON merge patch, so the change goes through a
+run and a pull request. See [repository changes from the dashboard](contract.md#repository-changes-from-the-dashboard).
 
 `adlc-next settings` lists every key. The table below shows the common ones.
 
@@ -604,7 +609,7 @@ does not change. On the command line, use `adlc-next start --set <key>=<value>`.
 | `pullRequest.titleRule` | text with `{type}`, `{scope}`, `{emoji}`, `{title-N}`, `{ticket-id}` | `{type}({scope}): {title-50}` | A template for pull request titles, filled best effort by the agent, for example `{type}({scope}): {title-50} {emoji}`. The repository's title rule wins over it. Commit subjects keep the form `type(scope): summary`. |
 | `pullRequest.descriptionRule` | text | empty | A rule for pull request descriptions, for example "Lead with the user". It never removes a heading of the repository's template. |
 | `commit.subjectRule` | text with `{type}`, `{scope}`, `{emoji}`, `{title-N}`, `{ticket-id}` | `{type}({scope}): {title-50}` | A template for commit subjects, filled best effort by the agent, for example `{type}({scope}): {title-50} {emoji}`. The repository's `commit.subjectPattern` wins over it. |
-| `branch.nameRule` | text with `{git-username}`, `{whoami}`, `{ticket-id}`, `{title-N}` | `{git-username}/{ticket-id}` | A template for new branch names, filled best effort by the agent, for example `{git-username}/{ticket-id}-{title-30}`. Branch names are lowercase, with dashes between words; `{ticket-id}` keeps its case. |
+| `branch.nameRule` | text with `{git-username}`, `{whoami}`, `{ticket-id}`, `{title-N}` | `{git-username}/{ticket-id}` | A template for new branch names, filled best effort by the agent, for example `{git-username}/{ticket-id}-{title-30}`. `{title-N}` is a kebab-case title, and the rule's other text stays as it is. |
 | `session.titleRule` | text with `{ticket-id}`, `{phase}`, `{wait}`, `{pr}`, `{label}`, `{request}`, `{repo}`, `{run}` | `{label}` | The session title template. A rule with `{ticket-id}`, `{phase}`, `{wait}` or `{pr}` is the whole title, for example `[{ticket-id}] {phase}{wait} • {label}`. Without those tokens, the rule fills only the label and the title also shows the phase, such as `#242 · P4 Build · Export rows`. An empty value turns title updates off. See [session titles](contract.md#session-titles-1). |
 | `task.nameRule` | text with `{ticket-id}`, `{phase}`, `{wait}`, `{pr}`, `{label}`, `{request}`, `{repo}`, `{run}` | `{label}` | The OpenChamber worktree task name template. The default gives `#242 · Export rows · PR #470`. A rule with `{ticket-id}`, `{phase}`, `{wait}` or `{pr}` is the whole name with no added PR suffix. An empty value turns task names off. See [task names](contract.md#task-names). |
 | `questions.level` | `default`, `close-calls`, `every-choice` | `default` | How many choices the planner asks you about. |

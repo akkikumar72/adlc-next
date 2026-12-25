@@ -166,16 +166,16 @@ fn placeholders_for(key: &str) -> &'static [(&'static str, &'static str)] {
         ("{run}", "The run id"),
     ];
     const BRANCH: &[(&str, &str)] = &[
-        ("{git-username}", "Your lowercase git username"),
-        ("{whoami}", "Your lowercase system username"),
+        ("{git-username}", "Your git username"),
+        ("{whoami}", "Your system username"),
         ("{ticket-id}", "The ticket id, such as LIT-1234"),
         (
             "{title-30}",
-            "A short lowercase title with dashes that fits 30 characters",
+            "A short kebab-case title that fits 30 characters",
         ),
         (
             "{title-50}",
-            "A short lowercase title with dashes that fits 50 characters",
+            "A short kebab-case title that fits 50 characters",
         ),
     ];
     const COMMIT: &[(&str, &str)] = &[
@@ -276,7 +276,7 @@ pub(crate) fn branch_rule_sentence(rule: &str) -> String {
         rule
     };
     format!(
-        "If HEAD is detached, create and switch to a new branch at HEAD. Name it from your branch name rule `{rule}`. Write the branch name in lowercase with dashes between words; {{ticket-id}} keeps its case. Fill the placeholders best effort: {{git-username}} is your lowercase git username; {{whoami}} is your lowercase system username; {{ticket-id}} is the ticket id, such as LIT-1234; {{title-N}} is a short kebab-case title that fits N characters.\n"
+        "If HEAD is detached, create and switch to a new branch at HEAD. Name it from your branch name rule `{rule}`, and keep its other text as it is. Fill the placeholders best effort: {{git-username}} is your git username; {{whoami}} is your system username; {{ticket-id}} is the ticket id, such as LIT-1234; {{title-N}} is a short kebab-case title that fits N characters.\n"
     )
 }
 
@@ -354,7 +354,7 @@ pub(crate) fn branch_name_suggestion(rule: &str, top: &Path, text: &str) -> Opti
     let mut out = String::new();
     let mut rest = rule;
     while let Some(index) = rest.find(['{', '}']) {
-        out.push_str(&rest[..index].to_ascii_lowercase());
+        out.push_str(&rest[..index]);
         let (inside, after) = rest[index + 1..].split_once('}')?;
         let token = format!("{{{inside}}}");
         let value = if let Some(cap) = token
@@ -365,8 +365,8 @@ pub(crate) fn branch_name_suggestion(rule: &str, top: &Path, text: &str) -> Opti
             slug_capped(&words, cap)
         } else {
             match token.as_str() {
-                "{git-username}" => git_username(top).unwrap_or_default().to_ascii_lowercase(),
-                "{whoami}" => whoami().unwrap_or_default().to_ascii_lowercase(),
+                "{git-username}" => git_username(top).unwrap_or_default(),
+                "{whoami}" => whoami().unwrap_or_default(),
                 "{ticket-id}" => ticket.clone().unwrap_or_default(),
                 _ => return None,
             }
@@ -377,7 +377,7 @@ pub(crate) fn branch_name_suggestion(rule: &str, top: &Path, text: &str) -> Opti
         out.push_str(&value);
         rest = after;
     }
-    out.push_str(&rest.to_ascii_lowercase());
+    out.push_str(rest);
     let name = out
         .trim_matches(['/', '-'])
         .split_whitespace()
@@ -717,7 +717,7 @@ fn definitions() -> Vec<Definition> {
             ..text(
                 "branch.nameRule",
                 "🌿 Branch name rule",
-                "Type a template for branch names, using {git-username}, {whoami}, {ticket-id}, {title-30} or {title-50}, for example \"{git-username}/{ticket-id}-{title-30}\". Write the branch name in lowercase with dashes. An empty answer goes back to {git-username}/{ticket-id}.",
+                "Type a template for branch names, using {git-username}, {whoami}, {ticket-id}, {title-30} or {title-50}, for example \"{git-username}/{ticket-id}-{title-30}\". An empty answer goes back to {git-username}/{ticket-id}.",
             )
         },
         Definition {
@@ -745,17 +745,17 @@ fn definitions() -> Vec<Definition> {
                 option(
                     json!("default"),
                     "●○○ At approval",
-                    "The planner asks its questions; you answer them at plan approval, with its recommended answers already picked.",
+                    "Least of your time. The planner asks about each concern; you review them at plan approval, with its recommended answers already picked.",
                 ),
                 option(
                     json!("close-calls"),
                     "●●○ Close calls",
-                    "Ask only when there is no clear recommended answer. The spec records the other choices.",
+                    "More of your input. The planner asks only when there is no clear recommended answer, and you answer before plan approval. The spec records the other choices.",
                 ),
                 option(
                     json!("every-choice"),
                     "●●● Every choice",
-                    "Ask about each choice that the spec makes.",
+                    "Most of your input. The planner asks about each choice that the spec makes, and you answer before plan approval.",
                 ),
             ],
         },
@@ -1109,7 +1109,7 @@ fn summary(key: &str) -> &'static str {
             "Pull request descriptions follow the repository's conventions."
         }
         "commit.subjectRule" => "Commit subjects use {type}({scope}): {title-50}.",
-        "branch.nameRule" => "Branch names are lowercase, with dashes between words.",
+        "branch.nameRule" => "New branches are named {git-username}/{ticket-id}.",
         "session.titleRule" => {
             "Session titles show the issue and its title, or a short form of the request."
         }

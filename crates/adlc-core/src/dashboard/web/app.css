@@ -220,7 +220,7 @@ h2.group { font-size: 16px; font-weight: 600; margin: 0; }
 .meta .role { font-weight: 600; color: var(--fg); }
 .meta .model { font-family: var(--mono); font-size: 11px; background: var(--sunken); border-radius: 6px; padding: 1px 6px; color: var(--weak); }
 .m.you .body { background: var(--brandweak); border-radius: 16px 16px 4px 16px; padding: 8px 12px; }
-.think { border-left: 2px solid var(--border); padding-left: 10px; color: var(--weaker); font-size: 12.5px; font-style: italic; margin: 2px 0 8px; white-space: pre-wrap; }
+.think { border-left: 2px solid var(--border); padding-left: 10px; color: var(--weaker); font-size: 12.5px; margin: 2px 0 8px; white-space: pre-wrap; }
 .think small { display: block; font-style: normal; font-size: 11px; margin-bottom: 2px; }
 .hide-detail .think, .hide-detail .model, .hide-detail .models { display: none; }
 .typing { font-size: 12px; color: var(--weaker); display: flex; align-items: center; gap: 6px; }
@@ -552,3 +552,121 @@ button:focus:not(:focus-visible) { outline: none; }
 .hcol.go { cursor: pointer; }
 .hcol.go:hover { background: var(--hover); }
 .hidden-cols a.hcol .hcount { color: var(--weaker); }
+
+/* When a quiet, stopped or finished run last moved, at the far right of its row. */
+.since { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; color: var(--weaker); font-size: 12px; white-space: nowrap; }
+.since svg { width: 12px; height: 12px; }
+.tr .nm { position: relative; }
+.tr .nm .since { position: absolute; right: 0; bottom: 0; }
+.tr .nm.has-since small { padding-right: 84px; }
+
+/* The run time lines up under the time above it: the checkbox keeps its column on the right. */
+.card input[type="checkbox"] { width: 16px; height: 16px; flex: 0 0 16px; }
+.card .row3 .num { margin-right: 24px; }
+
+/* A card title always takes two lines, and a longer one ends with an ellipsis. */
+.card .t { height: calc(2 * 1.3em); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+
+/* A closed template card's "Looks like" line, under its summary. */
+.scard .stxt small.sprevc { margin-top: 4px; }
+.scard .stxt small.sprevc b { display: inline; font-weight: 600; color: var(--fg); }
+
+/* Repository settings: a list or JSON field, and the Cancel and Save buttons. */
+.inp.rarea { height: auto; width: 100%; box-sizing: border-box; min-height: 72px; color: var(--fg); resize: vertical; padding: 10px 12px; border-radius: 12px; line-height: 1.45; font: inherit; font-size: 13px; }
+.inp.mono, .inp.rarea.mono { font-family: var(--mono); font-size: 12px; }
+.racts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.snote.rpers { margin: 0 0 10px; }
+
+/* A section with parts: each part has its own title and control. */
+.rfield { padding: 12px 0; border-top: 1px solid var(--border); }
+.rfield:first-of-type { border-top: 0; padding-top: 0; }
+.rflabel { margin-bottom: 8px; }
+.rflabel b { display: block; font-size: 13px; font-weight: 600; }
+.rflabel small { display: block; color: var(--weaker); font-size: 12px; margin-top: 2px; }
+
+/* Structured repository settings: fields, lists of entries and maps of keys. */
+.rfields { display: grid; gap: 0; }
+.rfields .rfields { margin-top: 4px; padding-left: 12px; border-left: 2px solid var(--border); }
+.rfields .rfields .rfield { border-top: 0; padding: 6px 0; }
+.tiles.small { grid-template-columns: repeat(auto-fit, minmax(120px, 220px)); }
+.tiles.small .tile { padding: 8px 10px; }
+.tiles.small .tile small { font-size: 11.5px; }
+.ritems { display: grid; gap: 8px; }
+.ritem { background: var(--sunken); border-radius: 14px; padding: 10px 12px 12px; }
+.ritemh { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ritemh b { font-size: 13px; font-family: var(--mono); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ritem .rfield { border-top: 0; padding: 6px 0; }
+.rmap { display: grid; gap: 6px; }
+.rrow { display: grid; grid-template-columns: minmax(140px, 32%) minmax(0, 1fr) 28px; gap: 8px; align-items: start; }
+.rrow .rkey { height: 36px; width: 100%; box-sizing: border-box; font-size: 12px; }
+.rrow .rval .serr { display: none; }
+.rrow .rval .serr:not(:empty) { display: block; }
+.rdel { width: 28px; height: 28px; margin-top: 4px; }
+.rdel svg { width: 13px; height: 13px; }
+.radd { justify-self: start; margin-top: 2px; }
+.rtools { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.rprev { flex: 1; min-width: 240px; }
+.rprev summary { cursor: pointer; font-size: 12.5px; color: var(--weaker); font-weight: 600; }
+.rprev .sjson { margin-top: 8px; }
+.rrawbtn { white-space: nowrap; }
+@media (max-width: 760px) { .rrow { grid-template-columns: 1fr 28px; } .rrow .rval { grid-column: 1 / -1; grid-row: 2; } }
+
+/* A model role: model or strength, effort, and a reviewer's fallback. */
+.rrole { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2fr); gap: 6px; }
+.rpart { display: grid; gap: 3px; min-width: 0; }
+.rpart span { font-size: 11px; color: var(--weaker); }
+.rpart .inp { height: 34px; width: 100%; box-sizing: border-box; font-size: 12px; }
+@media (max-width: 760px) { .rrole { grid-template-columns: 1fr; } }
+
+/* The repository change bar, at the bottom while there are changes. */
+#rbar-root { position: fixed; left: 0; right: 0; bottom: 16px; z-index: 15; display: flex; justify-content: center; pointer-events: none; }
+.rbar { pointer-events: auto; display: flex; align-items: center; gap: 10px; width: min(760px, calc(100% - 32px)); background: var(--bg); border-radius: 18px; padding: 10px 12px 10px 16px; box-shadow: 0 0 0 1px var(--border), 0 14px 34px rgba(0, 0, 0, .3); }
+body.has-rbar #view { padding-bottom: 88px; }
+/* The review dialog of a repository change request. */
+.rv-scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
+.rv-dlg { position: fixed; z-index: 41; left: 50%; top: 5vh; transform: translateX(-50%); width: min(680px, calc(100% - 32px)); max-height: 90vh; overflow: auto; background: var(--bg); border-radius: 20px; box-shadow: 0 0 0 1px var(--border), 0 24px 60px rgba(0, 0, 0, .4); }
+.rv-hd { padding: 18px 20px 6px; }
+.rv-hd h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.rv-hd .sub code { font-size: 11.5px; }
+.rv-sec { padding: 10px 20px; }
+.rv-lab { color: var(--weaker); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.rv-ch { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid var(--border); }
+.rv-ch:first-of-type { border-top: 0; }
+.rv-ch .t { font-weight: 600; font-size: 13.5px; }
+.rv-ch .v { color: var(--weaker); font-size: 12.5px; overflow-wrap: anywhere; }
+.rv-ch .v b { color: var(--fg); font-weight: 600; }
+.rv-ch .v.del { color: var(--neg); }
+.rv-warn, .rv-info, .rv-bad { border-radius: 12px; padding: 9px 12px; font-size: 12.5px; line-height: 1.45; margin-top: 6px; }
+.rv-warn { background: var(--ob); color: var(--of); }
+.rv-info { background: var(--ib); color: var(--if); }
+.rv-bad { background: var(--xb); color: var(--xf); }
+.rv-bad ul { margin: 6px 0 0; padding-left: 18px; }
+.rv-sec details { margin-top: 8px; }
+.rv-sec summary { cursor: pointer; color: var(--weaker); font-size: 12.5px; font-weight: 600; }
+.rv-diff .add { color: var(--m-done); }
+.rv-diff .rem { color: var(--neg); }
+.rv-req { background: var(--code); border-radius: 12px; padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-ft { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 12px 20px 16px; background: var(--bg); border-top: 1px solid var(--border); }
+
+/* Where the repository values come from. */
+.rbase { margin: -4px 0 8px; }
+.rbase code { font-size: 11.5px; }
+.rinfo { background: var(--ib); color: var(--if); border-radius: 12px; padding: 9px 12px; font-size: 12.5px; margin: 0 0 12px; }
+
+/* Role rows: one header of column labels; the key and the fields share one line. */
+.rmap.roles .rrow { grid-template-columns: minmax(120px, 22%) minmax(0, 1fr) 28px; align-items: center; }
+.rmap.roles .rrole { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 2fr); }
+.rmap.roles .rpart span { display: none; }
+.rmap.roles .rrow .rkey, .rmap.roles .rpart .inp { height: 36px; }
+.rmap.roles .rdel { margin-top: 0; }
+.rhead { font-size: 11px; color: var(--weaker); }
+.rhead > span, .rhead .rrole span { padding-left: 4px; }
+@media (max-width: 760px) { .rmap.roles .rrow { grid-template-columns: 1fr 28px; } .rhead { display: none !important; } .rmap.roles .rpart span { display: block; } }
+
+/* JSON tokens, in theme colours. */
+.sjson .jk, .rv-req .jk { color: var(--sec); }
+.sjson .js, .rv-req .js { color: var(--m-done); }
+.sjson .jd, .rv-req .jd { color: var(--xf); }
+.sjson .jb, .rv-req .jb { color: var(--brand); }
+.sjson .jn, .rv-req .jn { color: var(--weaker); }
+pre.rv-req { margin: 0; }

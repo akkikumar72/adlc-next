@@ -989,6 +989,38 @@ fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             let name = repo["name"].as_str().unwrap_or_default();
             respond_json(&mut stream, 200, &super::repo_settings::view(&top, name))
         }
+        ("POST", "/api/settings/repository/preview") => {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            let wanted = body["repo"].as_str().unwrap_or_default().to_owned();
+            let repo = lock(&shared.live).snapshot["repos"]
+                .as_array()
+                .and_then(|repos| {
+                    repos
+                        .iter()
+                        .find(|repo| repo["commonDir"].as_str() == Some(wanted.as_str()))
+                        .cloned()
+                });
+            let Some(repo) = repo else {
+                return respond_json(&mut stream, 404, &json!({"error": "No such repository."}));
+            };
+            let Some(top) = super::worktrees(&PathBuf::from(&wanted))
+                .into_iter()
+                .next()
+                .map(|(top, _)| top)
+            else {
+                return respond_json(
+                    &mut stream,
+                    404,
+                    &json!({"error": "The repository has no checkout on this computer."}),
+                );
+            };
+            let name = repo["name"].as_str().unwrap_or_default();
+            respond_json(
+                &mut stream,
+                200,
+                &super::repo_settings::preview(&top, name, &body["patch"]),
+            )
+        }
         ("GET", "/api/snapshot") => {
             let snapshot = lock(&shared.live).snapshot.clone();
             respond_json(&mut stream, 200, &snapshot)

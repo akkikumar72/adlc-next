@@ -29,6 +29,12 @@
     repoSettings: new Map(),
     sopen: new Set(),
     sdraft: new Map(),
+    // Repository setting drafts, by "<repository>|<key>". Saving them is not built yet.
+    rdraft: new Map(),
+    rraw: new Set(),
+    rreview: null,
+    rrawText: new Map(),
+    rprev: new Set(),
     scaret: new Map(),
     serrors: new Map(),
     sconfirm: null,
@@ -176,6 +182,28 @@
       case 'done': return `<span class="mk done" aria-label="Done">${CHECK}</span>`;
       default: return `<span class="mk stop" aria-label="${esc(run.label)}"><i></i></span>`;
     }
+  };
+  // When a run that is not working last moved: an icon for how it ended, and the time ago.
+  const sinceOf = (run) => {
+    const t = run.times || {};
+    if (run.marker === 'done' && t.finished) return { icon: 'check', word: 'Finished', at: t.finished };
+    if (run.status === 'stopped' && (t.stopped || t.lastEvent)) return { icon: 'stop', word: 'Stopped', at: t.stopped || t.lastEvent };
+    if (['idle', 'stalled', 'abandoned'].includes(run.state) && t.lastEvent) return { icon: 'history', word: 'Last active', at: t.lastEvent };
+    return null;
+  };
+  // Under an hour: "7m ago". Later today: the clock time. An earlier day: a short date.
+  const shortWhen = (at) => {
+    if (Date.now() - at < 3600000) return ago(at);
+    const d = new Date(at);
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' });
+  };
+  const since = (run) => {
+    const s = sinceOf(run);
+    if (!s) return '';
+    const text = shortWhen(s.at);
+    return `<span class="since" title="${esc(`${s.word} ${text} · ${new Date(s.at).toLocaleString()}`)}">${esc(text)}</span>`;
   };
   const badge = (run) => `<span class="badge b-${esc(run.marker)}">${esc(run.label)}</span>`;
   const name = (run) => run.title || run.request || run.run;
@@ -719,6 +747,7 @@
       const want = S.page === 'settings' ? S.sq : S.q;
       if (q.value !== want && document.activeElement !== q) q.value = want;
     }
+    drawRepoBar();
     if (S.page === 'settings') {
       const html = settingsView();
       if (html !== S.lastView) {
@@ -783,7 +812,7 @@
         const open = S.exp.has(run.run);
         html += `<div class="tr${run.run === S.cur ? ' cur' : ''}${S.sel.has(run.run) ? ' chk' : ''}" data-row="${esc(run.run)}">
           <span class="cb">${marker(run)}<input type="checkbox" data-check="${esc(run.run)}" ${S.sel.has(run.run) ? 'checked' : ''} aria-label="Select run ${run.n}"></span>
-          <span class="nm"><b>${esc(name(run))}</b><small>${esc(run.repo)}${run.branch ? ` · ${esc(run.branch)}` : ''}${run.n ? ` · #${run.n}` : ''}</small></span>
+          <span class="nm${sinceOf(run) ? ' has-since' : ''}"><b>${esc(name(run))}</b><small>${esc(run.repo)}${run.branch ? ` · ${esc(run.branch)}` : ''}${run.n ? ` · #${run.n}` : ''}</small>${since(run)}</span>
           <span class="st">${badge(run)}</span>
           <span class="ph">${phaseLine(run)}</span>
           <span class="num">${esc(run.runTime)}</span>
@@ -859,7 +888,7 @@
   function card(run) {
     const ask = (run.questions || [])[0];
     return `<div class="card${run.run === S.cur ? ' cur' : ''}${S.sel.has(run.run) ? ' chk' : ''}" data-card="${esc(run.run)}">
-      <div class="row1">${marker(run)}<span class="repo">${esc(run.repo)}</span><input type="checkbox" data-check="${esc(run.run)}" ${S.sel.has(run.run) ? 'checked' : ''} aria-label="Select run ${run.n}"></div>
+      <div class="row1">${marker(run)}<span class="repo">${esc(run.repo)}</span>${since(run)}<input type="checkbox" data-check="${esc(run.run)}" ${S.sel.has(run.run) ? 'checked' : ''} aria-label="Select run ${run.n}"></div>
       <div class="t">${esc(name(run))}</div>
       ${ask ? `<div class="ask">${esc(ask.text)}</div>` : ''}
       <div class="row3">${phaseLine(run) || '<span></span>'}<span class="num">${esc(run.runTime)}</span></div>
@@ -1463,15 +1492,14 @@
     };
     let out = value.replace(/\{title-(\d+)\}/g, (_, n) => capped(Number(n)));
     if (branch) {
-      // Lowercase the branch name and use dashes, but keep the ticket id's case.
-      out = out.toLowerCase().replace(/\s+/g, '-');
+      // The rule's own text stays as written; only {title-N} becomes a kebab-case title.
       for (const [token, sample] of Object.entries(PREVIEW_SAMPLES)) out = out.split(token).join(sample);
-      return out;
+      return out.replace(/\s+/g, '-');
     }
     if (x.key === 'session.titleRule' || x.key === 'task.nameRule') {
       const full = /\{(ticket-id|phase|wait|pr)\}/.test(value);
       const samples = Object.assign({}, PREVIEW_SAMPLES, {
-        '{ticket-id}': '#242',
+        '{ticket-id}': 'LIT-1234',
         '{phase}': 'P4 Build',
         '{wait}': '⏳',
         '{pr}': '#470',
@@ -1482,7 +1510,7 @@
         return out.replace(/\[\s*\]|\(\s*\)/g, '').replace(/[ \t]{2,}/g, ' ').trim();
       }
       for (const [token, sample] of Object.entries(samples)) out = out.split(token).join(sample);
-      return `#242 · P4 Build · ${out}`;
+      return `LIT-1234 · P4 Build · ${out}`;
     }
     for (const [token, sample] of Object.entries(PREVIEW_SAMPLES)) out = out.split(token).join(sample);
     return out;
@@ -1512,11 +1540,6 @@
     const locked = !!x.lockedBy;
     const isDefault = sameValue(x.current, x.default);
     const optionOf = (value) => (x.options || []).find((o) => sameValue(o.value, value));
-    // A leading dot meter (●○○) reads as a meter after the option name in the card header.
-    const meterRight = (label) => {
-      const m = String(label || '').match(/^([●○]+)\s*(.*)$/);
-      return m ? `${m[2]} ${m[1]}` : (label || '');
-    };
     const currentOption = optionOf(x.current) || {};
     const shown = isText ? (x.current === '' ? '(empty)' : x.current) : meterRight(currentOption.label) || String(x.current);
     const badge = locked ? `<span class="badge b-lock">${ic('lock')}Locked by policy</span>`
@@ -1527,6 +1550,11 @@
       ? `<button class="ib sreset" data-sreset="${esc(x.key)}" title="${isDefault ? 'Clear: it is the default anyway' : `Reset to default (${esc(defaultText)})`}" aria-label="Reset ${esc(title)} to its default">${ic('reset')}</button>`
       : '<span class="sreset-gap"></span>';
     const open = S.sopen.has(x.key);
+    // A closed template card shows what its saved value looks like; the open card shows it live.
+    const saved = x.current === '' ? '' : (x.current || x.default || '');
+    const closedPreview = isText && isTemplateSetting(x) && !open
+      ? `<small class="sprevc">Looks like <b>${esc((saved && previewValue(x, saved)) || '(off)')}</b></small>`
+      : '';
     let body = '';
     if (isText) {
       const draft = S.sdraft.has(x.key) ? S.sdraft.get(x.key) : x.current;
@@ -1556,7 +1584,7 @@
     return `<div class="scard${open ? ' open' : ''}${locked ? ' locked' : ''}">
       <div class="stop" data-sopen="${esc(x.key)}">
         <span class="sem">${esc(emoji)}</span>
-        <span class="stxt"><b>${esc(title)}${expBadge(x)}</b><small>${esc(x.summary || x.meaning)}</small></span>
+        <span class="stxt"><b>${esc(title)}${expBadge(x)}</b><small>${esc(x.summary || x.meaning)}</small>${closedPreview}</span>
         <span class="sval${isText ? ' code' : ''}"><b>${esc(shown)}</b>${badge || SDEF_GAP}</span>
         ${reset}
         <span class="car">›</span>
@@ -1564,9 +1592,192 @@
       <div class="sbody">${x.experimental ? EXP_NOTE : ''}${body}${note}</div>
     </div>`;
   }
+  // A leading dot meter (●○○) reads as a meter after the option name in a card header.
+  const meterRight = (label) => {
+    const m = String(label || '').match(/^([●○]+)\s*(.*)$/);
+    return m ? `${m[2]} ${m[1]}` : (label || '');
+  };
+  // ---------- repository settings: editable, saving comes later ----------
+  // Each setting keeps one draft value, of the same shape as its JSON. The core's control
+  // describes how to edit it: options, text, number, list, fields, items, map, or auto (the
+  // value's own shape). Inputs edit the draft at a path; saving is not built yet.
+  const repoDraftKey = (x) => `${S.settingsRepo}|${x.key}`;
+  const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const repoSaved = (x) => (x.source === 'repository' ? x.value : null);
+  const repoHasDraft = (x) => S.rdraft.has(repoDraftKey(x));
+  const repoWorking = (x) => (repoHasDraft(x) ? S.rdraft.get(repoDraftKey(x)) : clone(repoSaved(x)));
+  const repoChanged = (x) => repoHasDraft(x) && !same(S.rdraft.get(repoDraftKey(x)), repoSaved(x));
+  const STRUCTURED = ['fields', 'items', 'map', 'auto'];
+  const isStructured = (c) => STRUCTURED.includes((c || {}).type);
+  function repoSetting(key) {
+    const data = S.settingsRepo && S.repoSettings.get(S.settingsRepo);
+    return ((data && data.settings) || []).find((y) => y.key === key) || null;
+  }
+  // The control of a value without a hint, from the value's own shape.
+  function autoControl(value) {
+    if (Array.isArray(value)) {
+      if (value.length && value.every((v) => v && typeof v === 'object' && !Array.isArray(v))) return { type: 'items', item: { type: 'auto' }, add: 'Add an entry' };
+      return { type: 'list' };
+    }
+    if (value && typeof value === 'object') return { type: 'map', key: 'Key', value: { type: 'auto' }, add: 'Add a key' };
+    if (typeof value === 'number') return { type: 'number' };
+    if (typeof value === 'boolean') return { type: 'options', options: [{ value: false, label: 'Off' }, { value: true, label: 'On' }] };
+    return { type: 'text' };
+  }
+  // A value whose shape does not fit its control, such as an object where a text was expected,
+  // gets the control of its own shape, so nothing shows as [object Object].
+  const resolve = (c, value) => {
+    if (!c || c.type === 'auto') return autoControl(value);
+    const shaped = value !== null && typeof value === 'object';
+    if (shaped && ['text', 'number', 'options'].includes(c.type)) return autoControl(value);
+    return c;
+  };
+  const STRENGTHS = ['cheap', 'mid', 'frontier'];
+  // A model role: a strength or a model id, with an optional effort and, for a reviewer, a
+  // fallback. It is written as a plain text when it has neither.
+  function roleParts(value) {
+    if (typeof value === 'string') return STRENGTHS.includes(value) ? { choice: value } : { choice: value };
+    const v = value && typeof value === 'object' ? value : {};
+    return {
+      choice: v.strength || v.model || '',
+      effort: v.effort || '',
+      fallback: v.fallback === undefined ? '' : String(v.fallback),
+    };
+  }
+  function roleValue(choice, effort, fallback) {
+    choice = choice.trim(); effort = effort.trim(); fallback = fallback.trim();
+    if (!choice && !effort && !fallback) return undefined;
+    if (!effort && !fallback) return choice;
+    const out = STRENGTHS.includes(choice) ? { strength: choice } : { model: choice };
+    if (effort) out.effort = effort;
+    if (fallback) out.fallback = fallback === 'true' ? true : fallback === 'false' ? false : fallback;
+    return out;
+  }
+  // An empty value leaves its key out of the JSON.
+  const isEmpty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+  function getAt(root, path) {
+    return path.reduce((v, k) => (v == null ? undefined : v[k]), root);
+  }
+  function setAt(root, path, value) {
+    if (!path.length) return isEmpty(value) ? null : value;
+    const top = root && typeof root === 'object' ? root : (typeof path[0] === 'number' ? [] : {});
+    let node = top;
+    for (let i = 0; i < path.length - 1; i++) {
+      const k = path[i];
+      if (node[k] == null || typeof node[k] !== 'object') node[k] = typeof path[i + 1] === 'number' ? [] : {};
+      node = node[k];
+    }
+    const last = path[path.length - 1];
+    if (isEmpty(value) && !Array.isArray(node)) delete node[last];
+    else node[last] = value;
+    return top;
+  }
+  function editDraft(x, fn) {
+    const next = fn(clone(repoWorking(x)));
+    if (same(next, repoSaved(x))) S.rdraft.delete(repoDraftKey(x)); else S.rdraft.set(repoDraftKey(x), next);
+  }
+  // A page id for the field at `path` of setting `key`, so a redraw keeps focus there.
+  const fieldId = (key, path) => `r-${encodeURIComponent(`${key}.${path.join('.')}`).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  const dataAt = (x, path) => `data-rn="${esc(x.key)}" data-rp="${esc(JSON.stringify(path))}"`;
+  // The JSON of a setting at its place in .adlc/config.json.
+  const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // JSON text as HTML with each token coloured: keys, strings, numbers, true, false and null.
+  function jsonHtml(text) {
+    return esc(text).replace(/(&quot;(?:[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g, (m, str, colon, word) => {
+      if (str) return colon ? `<span class="jk">${str}</span>${colon}` : `<span class="js">${str}</span>`;
+      if (word) return `<span class="${word === 'null' ? 'jn' : 'jb'}">${m}</span>`;
+      return `<span class="jd">${m}</span>`;
+    });
+  }
+  // The request text, with its JSON code block coloured like the other JSON views.
+  function patchRequestHtml(text) {
+    const match = /^([\s\S]*?```json\n)([\s\S]*?)(\n```[\s\S]*)$/.exec(text);
+    return match ? `${esc(match[1])}${jsonHtml(match[2])}${esc(match[3])}` : esc(text);
+  }
+  function repoPreview(x) {
+    const value = repoWorking(x);
+    if (value === null || value === undefined) return '(left out: the default applies)';
+    const nested = x.key.split('.').reverse().reduce((v, k) => ({ [k]: v }), value);
+    return JSON.stringify(nested, null, 2);
+  }
+  function numberProblem(c, text) {
+    if (!String(text).trim()) return '';
+    const n = Number(text);
+    if (!Number.isFinite(n)) return 'Type a number.';
+    if (c.min != null && n < c.min) return `Use ${c.min} or more.`;
+    if (c.max != null && n > c.max) return `Use ${c.max} or less.`;
+    return '';
+  }
+  function repoNode(x, control, value, path, implied) {
+    const c = resolve(control, value);
+    const id = fieldId(x.key, path);
+    if (c.type === 'options') {
+      const chosen = value === undefined || value === null ? (c.optional ? null : c.default) : value;
+      return `<div class="tiles${path.length ? ' small' : ''}">${(c.options || []).map((o) => {
+        const meter = String(o.label).match(/^([●○]+)\s*(.*)$/);
+        const dots = meter ? `<span class="ldots" aria-hidden="true">${esc(meter[1])}</span>` : '';
+        const isDef = c.default !== undefined && same(o.value, c.default);
+        const pressed = same(o.value, chosen);
+        const dashed = pressed && (value === undefined || value === null) && implied;
+        return `<button class="tile${dashed ? ' implied' : ''}${isDef ? ' def' : ''}" ${dataAt(x, path)} data-rv="${esc(JSON.stringify(o.value))}" aria-pressed="${pressed}"><b><span class="tname">${esc(meter ? meter[2] : o.label)}${isDef ? '<span class="vh"> (default)</span>' : ''}</span>${dots}</b>${o.description ? `<small>${esc(o.description)}</small>` : ''}</button>`;
+      }).join('')}</div>`;
+    }
+    if (c.type === 'fields') {
+      return `<div class="rfields">${(c.fields || []).map((f) => `<div class="rfield"><div class="rflabel"><b>${esc(f.title)}</b>${f.meaning ? `<small>${esc(f.meaning)}</small>` : ''}</div>${repoNode(x, f.control, value && typeof value === 'object' ? value[f.key] : undefined, [...path, f.key], implied)}</div>`).join('')}</div>`;
+    }
+    if (c.type === 'items') {
+      const list = Array.isArray(value) ? value : [];
+      const titleOf = (item, i) => {
+        const t = item && c.title ? item[c.title] : null;
+        if (Array.isArray(t)) return t.join(', ');
+        return t ? String(t) : `Entry ${i + 1}`;
+      };
+      return `<div class="ritems">${list.map((item, i) => `<div class="ritem"><div class="ritemh"><b>${esc(titleOf(item, i))}</b><button class="ib ghost rdel" ${dataAt(x, [...path, i])} data-rdel="1" title="Remove" aria-label="Remove ${esc(titleOf(item, i))}">${ic('close')}</button></div>${repoNode(x, c.item, item, [...path, i], false)}</div>`).join('')}
+        <button class="ghostbtn radd" ${dataAt(x, path)} data-radd="items">${ic('plus')}${esc(c.add || 'Add')}</button></div>`;
+    }
+    if (c.type === 'map') {
+      const object = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+      const listId = `${id}-keys`;
+      const suggest = (c.suggest || []).filter((k) => !(k in object));
+      // Role rows label their columns once, in a header, so every row lines up.
+      const roles = c.value && c.value.type === 'role';
+      const head = roles && Object.keys(object).length ? '<div class="rrow rhead" aria-hidden="true"><span>Role</span><div class="rrole"><span>Model or strength</span><span>Effort</span><span>Fallback, reviewers only</span></div><span></span></div>' : '';
+      return `<div class="rmap${roles ? ' roles' : ''}">${head}${Object.keys(object).map((k) => `<div class="rrow"><input class="inp rkey mono" id="${fieldId(x.key, [...path, '#', k])}" ${dataAt(x, [...path, k])} data-rk="key" value="${esc(k)}" placeholder="${esc(c.key || 'Key')}" list="${esc(listId)}" spellcheck="false"><div class="rval">${repoNode(x, c.value, object[k], [...path, k], false)}</div><button class="ib ghost rdel" ${dataAt(x, [...path, k])} data-rdel="1" title="Remove" aria-label="Remove ${esc(k)}">${ic('close')}</button></div>`).join('')}
+        <datalist id="${esc(listId)}">${suggest.map((k) => `<option value="${esc(k)}"></option>`).join('')}</datalist>
+        <button class="ghostbtn radd" ${dataAt(x, path)} data-radd="map">${ic('plus')}${esc(c.add || 'Add')}</button></div>`;
+    }
+    if (c.type === 'role') {
+      const parts = roleParts(value);
+      const role = String(path[path.length - 1] || '');
+      const reviewer = role === 'reviewer' || role === 'second-opinion' || role.startsWith('reviewer.');
+      const input = (part, label, placeholder) => `<label class="rpart"><span>${label}</span><input class="inp mono" id="${fieldId(x.key, [...path, part])}" ${dataAt(x, path)} data-rk="role" data-rpart="${part}" value="${esc(parts[part] || '')}" placeholder="${esc(placeholder)}" spellcheck="false"></label>`;
+      return `<div class="rrole">${input('choice', 'Model or strength', 'mid or vendor/model')}${input('effort', 'Effort', 'high')}${reviewer ? input('fallback', 'Fallback', 'vendor/model') : ''}</div>`;
+    }
+    if (c.type === 'list') {
+      const lines = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)];
+      const text = lines.join('\n');
+      return `<textarea class="inp rarea mono" id="${id}" ${dataAt(x, path)} data-rk="list" rows="${Math.min(10, Math.max(2, lines.length + 1))}" placeholder="${esc(`One per line${c.placeholder ? `, such as ${c.placeholder}` : ''}`)}" spellcheck="false">${esc(text)}</textarea>`;
+    }
+    const text = value === undefined || value === null ? '' : String(value);
+    const problem = c.type === 'number' ? numberProblem(c, text) : '';
+    const placeholder = c.placeholder || (!path.length && x.default ? `Default: ${x.default}` : '');
+    return `<div class="serr" data-rerr="${esc(id)}" role="alert">${esc(problem)}</div><label class="stextbox${problem ? ' bad' : ''}"><input class="inp${c.mono ? ' mono' : ''}" id="${id}" ${dataAt(x, path)} data-rk="${c.type === 'number' ? 'number' : 'text'}" ${c.type === 'number' ? `type="number" ${c.min != null ? `min="${c.min}"` : ''} ${c.max != null ? `max="${c.max}"` : ''}` : ''} value="${esc(text)}" placeholder="${esc(placeholder)}" spellcheck="false"></label>`;
+  }
   function repoValue(x) {
+    const c = resolve(x.control, x.value);
+    const saved = repoSaved(x);
+    const label = (control, value) => {
+      const o = (control.options || []).find((option) => same(option.value, value ?? control.default));
+      return o ? `<b>${esc(meterRight(o.label))}</b>` : '';
+    };
+    if (c.type === 'options') return label(c, saved) || `<span class="sval-text">${esc(x.default)}</span>`;
+    if (c.type === 'fields') {
+      const level = (c.fields || []).find((f) => f.key === 'level' && f.control.type === 'options');
+      if (level) return label(level.control, saved && saved.level);
+    }
     if (x.source === 'default') return `<span class="sval-text">${esc(x.default)}</span>`;
-    const v = x.value;
+    const v = saved;
     if (v === null || v === undefined) return '<span class="muted">(empty)</span>';
     if (typeof v !== 'object') return `<code>${esc(String(v))}</code>`;
     if (Array.isArray(v) && v.every((item) => typeof item !== 'object')) {
@@ -1575,21 +1786,184 @@
     }
     return `<span class="muted">${Array.isArray(v) ? plural(v.length, 'entry', 'entries') : plural(Object.keys(v).length, 'key', 'keys')}</span>`;
   }
+  function repoControl(x) {
+    const c = x.control || {};
+    const dk = repoDraftKey(x);
+    if (isStructured(c) && S.rraw.has(dk)) {
+      const text = S.rrawText.has(dk) ? S.rrawText.get(dk) : JSON.stringify(repoWorking(x) ?? {}, null, 2);
+      let problem = '';
+      try { if (text.trim()) JSON.parse(text); } catch (_) { problem = 'This is not valid JSON. Fix it to go back to the form.'; }
+      return `<div class="serr" data-rerr="${esc(fieldId(x.key, ['raw']))}" role="alert">${esc(problem)}</div><textarea class="inp rarea mono" id="${fieldId(x.key, ['raw'])}" ${dataAt(x, [])} data-rk="raw" rows="${Math.min(16, Math.max(4, text.split('\n').length + 1))}" spellcheck="false">${esc(text)}</textarea>`;
+    }
+    return repoNode(x, c, repoWorking(x), [], x.source === 'default' && !repoHasDraft(x));
+  }
   function repoCard(x) {
     const [emoji, title] = splitTitle(x.title);
     const open = S.sopen.has(`repo:${x.key}`);
-    const long = x.source === 'repository' && x.value !== null && typeof x.value === 'object';
     const badge = x.source === 'default' ? '<span class="badge b-def">Default</span>' : '';
-    return `<div class="scard ro${open ? ' open' : ''}">
-      <div class="stop" ${long ? `data-sopen="repo:${esc(x.key)}"` : ''}>
+    const changed = repoChanged(x);
+    const dk = repoDraftKey(x);
+    const structured = isStructured(x.control);
+    // Reset puts the key back to its default: the request then removes it from the file.
+    const resettable = x.source === 'repository' && !(repoHasDraft(x) && S.rdraft.get(dk) === null);
+    const tools = structured
+      ? `<div class="rtools">${S.rraw.has(dk) ? '<span></span>' : `<details class="rprev"${S.rprev.has(dk) ? ' open' : ''} data-rprevtoggle="${esc(x.key)}"><summary>JSON preview</summary><pre class="sjson" data-rprev="${esc(x.key)}">${jsonHtml(repoPreview(x))}</pre></details>`}<button class="more rrawbtn" data-rraw="${esc(x.key)}">${S.rraw.has(dk) ? 'Edit as a form' : 'Edit as JSON'}</button></div>`
+      : '';
+    return `<div class="scard${open ? ' open' : ''}" data-rcard="${esc(x.key)}">
+      <div class="stop" data-sopen="repo:${esc(x.key)}">
         <span class="sem">${esc(emoji)}</span>
-        <span class="stxt"><b>${esc(title)}${expBadge(x)}</b><small>${esc(x.meaning)} <code class="skey">${esc(x.key)}</code></small></span>
+        <span class="stxt"><b>${esc(title)}${expBadge(x)}</b><small>${esc(x.meaning)}</small></span>
         <span class="sval">${repoValue(x)}${badge || SDEF_GAP}</span>
         <span class="sreset-gap"></span>
-        <span class="car">${long ? '›' : ''}</span>
+        <span class="car">›</span>
       </div>
-      ${long ? `<div class="sbody"><pre class="sjson">${esc(JSON.stringify(x.value, null, 2))}</pre></div>` : ''}
+      <div class="sbody">${(x.control || {}).personal ? '<div class="snote rpers">👤 Each person can also set this in their personal settings, and their choice wins.</div>' : ''}${repoControl(x)}
+        ${tools}
+        <div class="racts">${resettable ? `<button class="ghostbtn" data-rreset="${esc(x.key)}">${ic('reset')}Reset to default</button><span class="spacer"></span>` : ''}<button class="pill sm" data-rcancel="${esc(x.key)}" ${changed || S.rraw.has(dk) && S.rrawText.has(dk) ? '' : 'disabled'}>Cancel</button></div>
+      </div>
     </div>`;
+  }
+  // After an edit that keeps the page as it is: refresh the card's preview and buttons.
+  function repoAfterEdit(x, card) {
+    if (!card) return;
+    const changed = repoChanged(x);
+    card.querySelector('[data-rcancel]')?.toggleAttribute('disabled', !(changed || S.rrawText.has(repoDraftKey(x))));
+    const prev = card.querySelector('[data-rprev]');
+    if (prev) prev.innerHTML = jsonHtml(repoPreview(x));
+    drawRepoBar();
+    if (S.page === 'settings') S.lastView = settingsView();
+  }
+  // ---------- the repository change request ----------
+  // The JSON merge patch from `a` to `b`: changed keys only, null for a removed key.
+  function diffPatch(a, b) {
+    const plain = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    if (!plain(a) || !plain(b)) return b === undefined ? null : b;
+    const out = {};
+    for (const k of Object.keys(a)) if (!(k in b)) out[k] = null;
+    for (const k of Object.keys(b)) if (!same(a[k], b[k])) out[k] = diffPatch(a[k], b[k]);
+    return out;
+  }
+  const repoChangedSettings = () => {
+    const data = S.settingsRepo && S.repoSettings.get(S.settingsRepo);
+    return ((data && data.settings) || []).filter(repoChanged);
+  };
+  // The change of the open repository, nested by each setting's dotted key.
+  function repoPatch() {
+    const patch = {};
+    for (const x of repoChangedSettings()) {
+      const parts = x.key.split('.');
+      let node = patch;
+      for (const part of parts.slice(0, -1)) node = node[part] = node[part] || {};
+      const draft = S.rdraft.get(repoDraftKey(x));
+      node[parts[parts.length - 1]] = draft === null || draft === undefined ? null : diffPatch(repoSaved(x), draft);
+    }
+    return patch;
+  }
+  function repoBarHtml() {
+    const n = repoChangedSettings().length;
+    if (!n || S.page !== 'settings' || S.settingsTab !== 'repo') return '';
+    const data = S.repoSettings.get(S.settingsRepo) || {};
+    return `<div class="rbar" role="region" aria-label="Repository changes"><b>${plural(n, 'change', 'changes')}</b><span class="sub">to ${esc(data.name || 'this repository')}</span><span class="spacer"></span><button class="pill sm" data-rdiscard="1">Discard</button><button class="pill sm pri" data-rreview="1">Review and request…</button></div>`;
+  }
+  // The bar lives outside the view, so typing never redraws the cards.
+  function drawRepoBar() {
+    let el = $('#rbar-root');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'rbar-root';
+      document.body.appendChild(el);
+    }
+    const html = repoBarHtml();
+    if (el.innerHTML !== html) el.innerHTML = html;
+    document.body.classList.toggle('has-rbar', !!html);
+  }
+  async function openReview() {
+    const patch = repoPatch();
+    S.rreview = { loading: true, patch };
+    drawReview();
+    try {
+      const data = await apiJson('/api/settings/repository/preview', { method: 'POST', body: { repo: S.settingsRepo, patch } });
+      S.rreview = { patch, data };
+    } catch (_) {
+      S.rreview = { patch, error: 'The preview did not reach the dashboard. Check that adlc-next dashboard still runs.' };
+    }
+    drawReview();
+  }
+  function closeReview() {
+    S.rreview = null;
+    drawReview();
+  }
+  function drawReview() {
+    let el = $('#review-root');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'review-root';
+      document.body.appendChild(el);
+    }
+    const r = S.rreview;
+    if (!r) { el.innerHTML = ''; return; }
+    const repo = S.repoSettings.get(S.settingsRepo) || {};
+    let body;
+    if (r.loading) body = '<div class="rv-sec muted">Checking the change against origin…</div>';
+    else if (r.error) body = `<div class="rv-sec"><div class="rv-bad">${esc(r.error)}</div></div>`;
+    else {
+      const d = r.data || {};
+      const base = d.base || {};
+      const problems = (d.problems || []).map((p) => `<li>${esc(p)}</li>`).join('');
+      const changes = (d.changes || []).map((c) => {
+        const [emoji, title] = splitTitle(c.title);
+        return `<div class="rv-ch"><span>${esc(emoji)}</span><div><div class="t">${esc(title)}</div><div class="v${c.removed ? ' del' : ''}">${esc(c.from)} → ${c.removed ? 'removed, the default applies' : `<b>${esc(c.to)}</b>`}</div></div></div>`;
+      }).join('');
+      const diff = (d.diff || []).map((line) => {
+        const cls = line.op === '+' ? 'add' : line.op === '-' ? 'rem' : '';
+        return `<span class="${cls}">${esc(`${line.op} ${line.text}`)}</span>`;
+      }).join('\n');
+      body = `
+        <div class="rv-hd"><h2>Request these repository changes</h2><div class="sub">${esc(repo.name || '')}${base.short ? ` · compared with ${esc(String(base.ref || '').replace('refs/remotes/', ''))} at <code>${esc(base.short)}</code>` : ''}</div></div>
+        ${problems ? `<div class="rv-sec"><div class="rv-bad"><b>Fix these before you send the request:</b><ul>${problems}</ul></div></div>` : ''}
+        <div class="rv-sec"><div class="rv-lab">Changes</div>${changes || '<div class="muted">No setting changes.</div>'}</div>
+        <div class="rv-sec">
+          <div class="rv-warn">⚠️ This changes <code>.adlc/config.json</code>, a trust root. The run raises <b>trust-root-change</b>, so a person approves its plan. Express approval cannot skip it.</div>
+          <div class="rv-info">ℹ️ The new values apply to runs after the pull request merges and each clone fetches it. Open runs pick them up at their next step.</div>
+          ${d.worktreeDiffers ? '<div class="rv-info">ℹ️ Your checkout\'s .adlc/config.json differs from origin. The request changes the file on origin\'s default branch.</div>' : ''}
+        </div>
+        <div class="rv-sec"><div class="rv-lab">Diff object sent</div><pre class="sjson">${jsonHtml(JSON.stringify(r.patch, null, 2))}</pre>
+          <details><summary>.adlc/config.json after the change</summary><pre class="sjson rv-diff">${diff}</pre></details></div>
+        <div class="rv-sec"><div class="rv-lab">Request</div><pre class="rv-req">${patchRequestHtml(`/adlc-next ${d.request || ''}`)}</pre></div>`;
+    }
+    const can = !!(r.data && r.data.ok);
+    const had = el.contains(document.activeElement);
+    el.innerHTML = `<div class="rv-scrim" data-rvclose="1"></div><div class="rv-dlg" role="dialog" aria-modal="true" aria-label="Request these repository changes" tabindex="-1">${body}
+      <div class="rv-ft">${harnessPicker()}<span class="spacer"></span><button class="pill sm" data-rvclose="1">Back to editing</button><button class="pill sm pri" data-rvstart="1" ${can ? '' : 'disabled'}>Start request</button></div></div>`;
+    // Focus moves into the dialog: Start when it can, else Back to editing.
+    if (!had || !r.loading) (el.querySelector('[data-rvstart]:not([disabled])') || el.querySelector('.rv-ft [data-rvclose]') || el.querySelector('.rv-dlg')).focus();
+  }
+  // While the dialog is open, Tab stays inside it.
+  document.addEventListener('keydown', (event) => {
+    if (!S.rreview || event.key !== 'Tab') return;
+    const dlg = $('.rv-dlg');
+    if (!dlg) return;
+    const items = [...dlg.querySelectorAll('button:not([disabled]), select, summary, [href], input, textarea')].filter((n) => n.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (!dlg.contains(document.activeElement)) { event.preventDefault(); first.focus(); return; }
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }, true);
+  async function startReview() {
+    const r = S.rreview;
+    if (!r || !r.data || !r.data.ok) return;
+    const repoDir = S.settingsRepo;
+    const harness = ($('#bar-harness') || {}).value || 'opencode';
+    const button = $('[data-rvstart]');
+    if (button) button.disabled = true;
+    const ok = await post({ action: 'new', runs: [], text: r.data.request, repo: repoDir, harness });
+    if (!ok) { if (button) button.disabled = false; return; }
+    for (const k of [...S.rdraft.keys()]) if (k.startsWith(`${repoDir}|`)) S.rdraft.delete(k);
+    closeReview();
+    drawView();
+    drawRepoBar();
   }
   // A group heading: its emoji, or for pull requests the GitHub mark.
   const GITHUB_MARK = '<svg class="gicon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>';
@@ -1623,13 +1997,13 @@
   const noneText = (otherwise) => (S.sq ? `No setting matches “${esc(S.sq)}”${S.schanged ? ' among the changed ones' : ''}.` : S.schanged ? otherwise : 'No settings.');
   // Phase groups, in the order a run passes through them. This is the only grouping of the You page.
   const PHASE_GROUPS = [
+    { id: 'phase:Any', match: 'Any', title: '✨ Any phase' },
     { id: 'phase:UI', match: 'UI', title: '🖥️ App & UI', keys: ['session.titleRule', 'task.nameRule', 'notify.waiting'] },
     { id: 'phase:P0', match: 'P0', title: '🏁 P0 • Start', keys: ['worktree.mode', 'branch.nameRule', 'commit.subjectRule'] },
     { id: 'phase:P1', match: 'P1', title: '🗺️ P1 • Plan' },
     { id: 'phase:P3', match: 'P3', title: '🧪 P3 • Test' },
     { id: 'phase:P4', match: 'P4', title: '🔨 P4 • Build' },
     { id: 'phase:P5', match: 'P5', title: '🚀 P5 • Review' },
-    { id: 'phase:Any', match: 'Any', title: '✨ Any phase' },
   ];
   const inScope = (list, scope) => (scope === 'all' ? list
     : scope.startsWith('phase:') ? list.filter((x) => x.phase && x.phase.short === scope.slice(6))
@@ -1684,9 +2058,16 @@
       return `${html}<div class="empty">Loading the repository settings…</div>`;
     }
     if (data.problem) html += `<div class="warn">${esc(data.problem)}</div>`;
+    // The values come from what runs read: the tip of origin's default branch.
+    if (data.base) {
+      html += `<div class="sub rbase">Values from <code>${esc(data.base.label)}</code> at <code>${esc(data.base.short)}</code>, which runs read.</div>`;
+      if (data.worktreeDiffers) html += '<div class="rinfo">ℹ️ Your checkout\'s .adlc/config.json differs from origin. This page and its requests use origin\'s values.</div>';
+    }
     let any = false;
-    for (const g of data.groups || []) {
-      const list = (data.settings || []).filter((x) => x.group === g.id && settingMatches(x, g.title) && (!S.schanged || x.source === 'repository'));
+    // The same phase groups as the personal page, then the keys that adlc-next does not read.
+    const repoGroups = [...PHASE_GROUPS, { id: 'phase:Other', match: 'Other', title: '🗃️ Not used by adlc-next' }];
+    for (const g of repoGroups) {
+      const list = (data.settings || []).filter((x) => ((x.phase && x.phase.short) || 'Other') === g.match && settingMatches(x, g.title) && (!S.schanged || x.source === 'repository' || repoHasDraft(x)));
       if (!list.length) continue;
       any = true;
       html += `<div class="grp"><h2 class="group">${groupTitle(g)}</h2></div>${list.map(repoCard).join('')}`;
@@ -1717,6 +2098,78 @@
   };
   document.addEventListener('keyup', rememberCaret);
   document.addEventListener('select', rememberCaret);
+  // A renamed key takes effect when the field is left, so a half-typed name never merges with
+  // another key.
+  document.addEventListener('change', (event) => {
+    const t = event.target;
+    if (!t.dataset || t.dataset.rk !== 'key') return;
+    const x = repoSetting(t.dataset.rn);
+    if (!x) return;
+    const path = JSON.parse(t.dataset.rp || '[]');
+    const parentPath = path.slice(0, -1);
+    const old = path[path.length - 1];
+    const name = t.value.trim();
+    if (!name || name === old) { t.value = old; return; }
+    editDraft(x, (root) => {
+      const parent = getAt(root, parentPath) || {};
+      if (name in parent) return root;
+      const renamed = {};
+      for (const [k, v] of Object.entries(parent)) renamed[k === old ? name : k] = v;
+      return setAt(root, parentPath, renamed);
+    });
+    drawView();
+  });
+  // The JSON preview stays open or closed across redraws.
+  document.addEventListener('toggle', (event) => {
+    const t = event.target;
+    if (!t.dataset || !t.dataset.rprevtoggle) return;
+    const x = repoSetting(t.dataset.rprevtoggle);
+    if (!x) return;
+    if (t.open) S.rprev.add(repoDraftKey(x)); else S.rprev.delete(repoDraftKey(x));
+    if (S.page === 'settings') S.lastView = settingsView();
+  }, true);
+  // Typing in a repository setting edits its draft without a redraw, so the cursor stays.
+  document.addEventListener('input', (event) => {
+    const t = event.target;
+    const kind = t.dataset && t.dataset.rk;
+    if (!kind || kind === 'key') return;
+    const x = repoSetting(t.dataset.rn);
+    if (!x) return;
+    const path = JSON.parse(t.dataset.rp || '[]');
+    const card = t.closest('.scard');
+    const dk = repoDraftKey(x);
+    if (kind === 'raw') {
+      S.rrawText.set(dk, t.value);
+      let problem = '';
+      try {
+        const parsed = t.value.trim() ? JSON.parse(t.value) : null;
+        editDraft(x, () => parsed);
+      } catch (_) { problem = 'This is not valid JSON. Fix it to go back to the form.'; }
+      const err = card?.querySelector(`[data-rerr="${CSS.escape(t.id)}"]`);
+      if (err) err.textContent = problem;
+      repoAfterEdit(x, card);
+      return;
+    }
+    let value;
+    if (kind === 'role') {
+      const box = t.closest('.rrole');
+      const part = (name) => (box?.querySelector(`[data-rpart="${name}"]`) || {}).value || '';
+      value = roleValue(part('choice'), part('effort'), part('fallback'));
+    } else if (kind === 'list') {
+      value = t.value.split('\n').map((line) => line.trim()).filter(Boolean);
+      // A value the file holds as one text stays one text while it has one entry.
+      if (value.length === 1 && typeof getAt(repoSaved(x), path) === 'string') value = value[0];
+    }
+    else if (kind === 'number') {
+      const problem = numberProblem({ min: t.min === '' ? null : Number(t.min), max: t.max === '' ? null : Number(t.max) }, t.value);
+      const err = card?.querySelector(`[data-rerr="${CSS.escape(t.id)}"]`);
+      if (err) err.textContent = problem;
+      t.closest('.stextbox')?.classList.toggle('bad', !!problem);
+      value = t.value.trim() === '' ? undefined : Number(t.value);
+    } else value = t.value;
+    editDraft(x, (root) => setAt(root, path, value));
+    repoAfterEdit(x, card);
+  });
   document.addEventListener('input', (event) => {
     const key = event.target.dataset && event.target.dataset.sdraft;
     if (!key) return;
@@ -1747,7 +2200,7 @@
   });
   document.addEventListener('click', (event) => {
     if (event.target.dataset && event.target.dataset.sdraft) rememberCaret(event);
-    const el = event.target.closest('[data-page],[data-stab],[data-sopen],[data-sset],[data-sreset],[data-sex],[data-sph],[data-ssave],[data-scancel],[data-sresetall],[data-sresetyes],[data-sresetno],[data-schanged],[data-gosettings]');
+    const el = event.target.closest('[data-page],[data-stab],[data-sopen],[data-sset],[data-sreset],[data-sex],[data-sph],[data-ssave],[data-scancel],[data-sresetall],[data-sresetyes],[data-sresetno],[data-schanged],[data-gosettings],[data-rv],[data-radd],[data-rdel],[data-rcancel],[data-rraw],[data-rreset],[data-rdiscard],[data-rreview],[data-rvclose],[data-rvstart]');
     if (!el) return;
     if (el.dataset.page) {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
@@ -1760,6 +2213,78 @@
     // A mouse click leaves no focus ring on the button it pressed; the keyboard keeps focus.
     if (event.detail > 0 && el.matches('button')) el.blur();
     if (el.dataset.stab) { openSettings(S.settingsTab === 'repo' ? 'you' : 'repo'); return; }
+    if (el.dataset.rdiscard) {
+      for (const k of [...S.rdraft.keys()]) if (k.startsWith(`${S.settingsRepo}|`)) S.rdraft.delete(k);
+      S.rrawText.clear();
+      drawView();
+      return;
+    }
+    if (el.dataset.rreview) { openReview(); return; }
+    if (el.dataset.rvclose) { closeReview(); return; }
+    if (el.dataset.rvstart) { startReview(); return; }
+    if (el.dataset.rreset) {
+      const x = repoSetting(el.dataset.rreset);
+      if (!x) return;
+      S.rdraft.set(repoDraftKey(x), null);
+      drawView();
+      return;
+    }
+    if (el.dataset.rn || el.dataset.rcancel || el.dataset.rraw) {
+      const x = repoSetting(el.dataset.rn || el.dataset.rcancel || el.dataset.rraw);
+      if (!x) return;
+      const dk = repoDraftKey(x);
+      const path = JSON.parse(el.dataset.rp || '[]');
+      if (el.dataset.rv !== undefined) {
+        const value = JSON.parse(el.dataset.rv);
+        editDraft(x, (root) => setAt(root, path, value));
+      } else if (el.dataset.radd) {
+        editDraft(x, (root) => {
+          const here = getAt(root, path);
+          if (el.dataset.radd === 'items') return setAt(root, path, [...(Array.isArray(here) ? here : []), {}]);
+          const object = here && typeof here === 'object' && !Array.isArray(here) ? { ...here } : {};
+          let name = 'new-key';
+          for (let n = 2; name in object; n++) name = `new-key-${n}`;
+          object[name] = '';
+          return setAt(root, path, object);
+        });
+      } else if (el.dataset.rdel) {
+        editDraft(x, (root) => {
+          const parentPath = path.slice(0, -1);
+          const last = path[path.length - 1];
+          const parent = clone(getAt(root, parentPath));
+          if (Array.isArray(parent)) parent.splice(last, 1); else if (parent) delete parent[last];
+          return setAt(root, parentPath, parent);
+        });
+      } else if (el.dataset.rraw) {
+        if (S.rraw.has(dk)) {
+          const text = S.rrawText.get(dk);
+          let ok = true;
+          try { if (text !== undefined && text.trim()) JSON.parse(text); } catch (_) { ok = false; }
+          if (!ok) {
+            // Stay in the JSON editor and point at the problem.
+            const area = document.getElementById(fieldId(x.key, ['raw']));
+            area?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+            area?.focus();
+            return;
+          }
+          S.rraw.delete(dk);
+          S.rrawText.delete(dk);
+        } else {
+          S.rraw.add(dk);
+          drawView();
+          // The editor opens at the top of the card: bring it into view and put the cursor in it.
+          const area = document.getElementById(fieldId(x.key, ['raw']));
+          area?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+          area?.focus({ preventScroll: true });
+          return;
+        }
+      } else if (el.dataset.rcancel) {
+        S.rdraft.delete(dk);
+        S.rrawText.delete(dk);
+      }
+      drawView();
+      return;
+    }
     if (el.dataset.gosettings) {
       S.sopen.add(el.dataset.gosettings);
       S.settingsTab = 'you';
@@ -1971,6 +2496,7 @@
     if (event.key === 'Escape') {
       if ($('#sheet-root').innerHTML) { closeSheet(); return; }
       if (S.bar) { setBar(null); say(null); return; }
+      if (S.rreview) { closeReview(); return; }
       if (S.runDetails) { S.runDetails = false; drawDrawer(); return; }
       if (S.sconfirm) { S.sconfirm = null; drawView(); return; }
       if (S.drawer) { closeDrawer(); return; }

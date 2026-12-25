@@ -1080,6 +1080,119 @@ fn chat_pages_read_the_session() {
 }
 
 #[test]
+fn repository_changes_preview_against_origin() {
+    let path = support::scratch_repo("dashboard-web-repo-preview");
+    std::fs::create_dir_all(path.join(".adlc")).unwrap();
+    std::fs::write(
+        path.join(".adlc/config.json"),
+        r#"{"gate":{"mode":"warn"},"customKey":1}"#,
+    )
+    .unwrap();
+    support::git(&path, &["add", ".adlc/config.json"]);
+    support::git(&path, &["commit", "-q", "-m", "Config"]);
+    support::git(&path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // The checkout differs from origin; the page and the preview read origin.
+    std::fs::write(path.join(".adlc/config.json"), r#"{"gate":{"mode":"off"}}"#).unwrap();
+    let common = common_dir(&path);
+    let web = Dashboard::web(&path);
+    let token = web.token();
+    web.snapshot_when(&token, |view| {
+        view["repos"]
+            .as_array()
+            .is_some_and(|repos| !repos.is_empty())
+    });
+    let repo = common.to_str().unwrap().to_owned();
+    let page = web.api(
+        &token,
+        "GET",
+        &format!("/api/settings/repository?repo={}", repo.replace('/', "%2F")),
+        None,
+    );
+    let view = page.json();
+    assert_eq!(view["base"]["label"], "origin/main", "{view}");
+    assert_eq!(view["worktreeDiffers"], true, "{view}");
+    let gate = view["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["key"] == "gate.mode")
+        .unwrap();
+    assert_eq!(gate["value"], "warn", "{view}");
+    // (patch, ok, changed keys, removed, a problem)
+    for (patch, ok, keys, removed, problem) in [
+        (
+            json!({"gate": {"mode": "enforce"}}),
+            true,
+            vec!["gate.mode"],
+            false,
+            false,
+        ),
+        (
+            json!({"gate": {"mode": null}}),
+            true,
+            vec!["gate.mode"],
+            true,
+            false,
+        ),
+        (
+            json!({"gate": {"mode": "strict"}}),
+            false,
+            vec!["gate.mode"],
+            false,
+            true,
+        ),
+        (
+            json!({"customKey": null}),
+            true,
+            vec!["customKey"],
+            true,
+            false,
+        ),
+        (
+            json!({"planReview": {"diagram": null}}),
+            false,
+            vec![],
+            false,
+            false,
+        ),
+    ] {
+        let reply = web.api(
+            &token,
+            "POST",
+            "/api/settings/repository/preview",
+            Some(&json!({"repo": repo, "patch": patch})),
+        );
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let preview = reply.json();
+        assert_eq!(preview["ok"], ok, "{patch}: {preview}");
+        let changed: Vec<&str> = preview["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(changed, keys, "{patch}: {preview}");
+        if let Some(change) = preview["changes"].get(0) {
+            assert_eq!(change["removed"], removed, "{patch}: {preview}");
+        }
+        assert_eq!(
+            !preview["problems"].as_array().unwrap().is_empty(),
+            problem,
+            "{patch}: {preview}"
+        );
+        assert!(
+            preview["request"].as_str().unwrap().ends_with(&format!(
+                "```json\n{}\n```",
+                serde_json::to_string_pretty(&patch).unwrap()
+            )),
+            "{preview}"
+        );
+        let diff = preview["diff"].to_string();
+        assert!(!diff.contains("planReview"), "{patch}: {diff}");
+    }
+}
+
+#[test]
 fn logo_follows_the_repository_config() {
     let outside = support::scratch_repo("dashboard-web-logo-outside");
     std::fs::write(outside.join("outside.svg"), "<svg/>").unwrap();
