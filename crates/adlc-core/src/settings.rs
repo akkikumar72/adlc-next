@@ -541,7 +541,7 @@ fn definitions() -> Vec<Definition> {
         Definition {
             key: "approval.express",
             title: "⚡ Express plan approval",
-            meaning: "May the core approve a low-risk plan by itself, without asking you?",
+            meaning: "May ADLC approve a low-risk plan by itself, without asking you?",
             default: json!(false),
             options: vec![
                 option(json!(false), "Off", "Always ask me to approve the plan."),
@@ -1947,7 +1947,7 @@ fn missing_mutation_notice(choice: &crate::state::MutationChoice) -> String {
         _ => "the default",
     };
     format!(
-        "Mutation testing is {} for this run ({}: {from}). An older core started the run without a mutation mode, so the core chose it now. It stays the same for the rest of the run.",
+        "Mutation testing is {} for this run ({}: {from}). An older ADLC version started the run without a mutation mode, so ADLC chose it now. It stays the same for the rest of the run.",
         choice.mode().as_str(),
         choice.source
     )

@@ -71,7 +71,7 @@ const KNOWN: &[Known] = &[
         "test.selection",
         "tests",
         "🎯 Test selection",
-        "How the core picks related tests.",
+        "How ADLC picks related tests.",
         "auto",
         &["test", "related", "selection"],
     ),
@@ -106,6 +106,30 @@ const KNOWN: &[Known] = &[
         "The rule packs that the run checks.",
         "None",
         &["packs", "lint", "rules"],
+    ),
+    known(
+        "packs.off",
+        "checks",
+        "🔕 Rules turned off",
+        "Pack rules that the run does not check, each with its reason.",
+        "None",
+        &["packs", "rules", "off", "disable"],
+    ),
+    known(
+        "packs.external",
+        "checks",
+        "🧩 External packs",
+        "Packs that the repository holds, such as the storybook practice.",
+        "None",
+        &["packs", "external", "storybook", "practice"],
+    ),
+    known(
+        "packs.visual-check",
+        "checks",
+        "🖼️ Visual check",
+        "How the visual-check pack captures and compares screenshots.",
+        "None",
+        &["packs", "visual", "screenshots"],
     ),
     known(
         "repositoryChecks",
@@ -399,7 +423,7 @@ const KNOWN: &[Known] = &[
         "publication.pushRunBranch",
         "links",
         "⬆️ Push the run branch",
-        "When the core pushes the run branch after each done.",
+        "When ADLC pushes the run branch after each step.",
         "cloud",
         &["publication", "push", "branch"],
     ),
@@ -782,7 +806,7 @@ fn control(key: &str) -> Value {
                 choice(
                     json!("auto"),
                     "Auto",
-                    "Run the related tests when the core picks them itself and they save time. Otherwise run the configured commands.",
+                    "Run the related tests when ADLC picks them itself and they save time. Otherwise run the configured commands.",
                 ),
                 choice(
                     json!("configured"),
@@ -1002,12 +1026,12 @@ fn control(key: &str) -> Value {
                 choice(
                     json!("cloud"),
                     "Cloud sessions",
-                    "Push the run branch after each done only in a Claude Code cloud session.",
+                    "Push the run branch after each step only in a Claude Code cloud session.",
                 ),
                 choice(
                     json!(true),
                     "Always",
-                    "Push the run branch after each done, fast-forward only.",
+                    "Push the run branch after each step, fast-forward only.",
                 ),
             ],
         ),
@@ -1032,6 +1056,57 @@ fn control(key: &str) -> Value {
             PACK_CHECKS,
             command("pnpm run typecheck:affected"),
             "Replace a check command",
+        ),
+        "packs.off" => items(
+            fields(vec![
+                field(
+                    "rule",
+                    "Rule",
+                    "The rule as <pack>/<rule-id>, such as typescript-lint/sql-all-columns.",
+                    text("typescript-lint/sql-all-columns"),
+                ),
+                field(
+                    "reason",
+                    "Reason",
+                    "Why the repository does not follow this rule.",
+                    text("Our generated SQL layer pins every selected column"),
+                ),
+            ]),
+            "Turn a rule off",
+            "rule",
+        ),
+        "packs.external" => items(
+            fields(vec![
+                field(
+                    "id",
+                    "Id",
+                    "The pack's id, as in its pack.json.",
+                    text("storybook"),
+                ),
+                field(
+                    "path",
+                    "Path",
+                    "The pack folder in the repository.",
+                    text(".adlc-packs/storybook"),
+                ),
+                field(
+                    "paths",
+                    "Paths",
+                    "The pack applies to changed paths that match. Empty applies it to every change.",
+                    list("src/components/**"),
+                ),
+                field(
+                    "required",
+                    "Required",
+                    "A required pack that is refused refuses the run.",
+                    json!({"type": "options", "optional": true, "options": [
+                        choice(Value::Null, "No", "A refused pack gives a warning."),
+                        choice(json!(true), "Yes", "A refused pack refuses the run."),
+                    ]}),
+                ),
+            ]),
+            "Add an external pack",
+            "id",
         ),
         "repositoryChecks" => items(
             fields(vec![
@@ -1164,6 +1239,9 @@ fn phase_view(key: &str) -> Value {
         | "gate.allowExpress" => Some(1),
         "test.command" | "test.scopes" | "test.selection" | "test.dataFiles" => Some(3),
         "packs.use"
+        | "packs.off"
+        | "packs.external"
+        | "packs.visual-check"
         | "repositoryChecks"
         | "staticChecks"
         | "test.broadTests"

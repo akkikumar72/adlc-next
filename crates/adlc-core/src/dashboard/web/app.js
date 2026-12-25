@@ -1781,8 +1781,9 @@
     if (v === null || v === undefined) return '<span class="muted">(empty)</span>';
     if (typeof v !== 'object') return `<code>${esc(String(v))}</code>`;
     if (Array.isArray(v) && v.every((item) => typeof item !== 'object')) {
-      if (v.length <= 3) return v.map((item) => `<code>${esc(String(item))}</code>`).join(' ');
-      return `${v.slice(0, 3).map((item) => `<code>${esc(String(item))}</code>`).join(' ')} <span class="muted">and ${v.length - 3} more</span>`;
+      // Two entries at most, so the summary stays on one line.
+      if (v.length <= 2) return v.map((item) => `<code>${esc(String(item))}</code>`).join(' ');
+      return `<code>${esc(String(v[0]))}</code> <span class="muted">and ${v.length - 1} more</span>`;
     }
     return `<span class="muted">${Array.isArray(v) ? plural(v.length, 'entry', 'entries') : plural(Object.keys(v).length, 'key', 'keys')}</span>`;
   }
@@ -1797,9 +1798,20 @@
     }
     return repoNode(x, c, repoWorking(x), [], x.source === 'default' && !repoHasDraft(x));
   }
+  // A key that adlc-next does not read: the card shows its value and offers only to remove it.
+  function unknownBody(x) {
+    const dk = repoDraftKey(x);
+    const removing = repoHasDraft(x) && S.rdraft.get(dk) === null;
+    const value = JSON.stringify(x.key.split('.').reverse().reduce((v, k) => ({ [k]: v }), repoSaved(x)), null, 2);
+    return `<pre class="sjson">${jsonHtml(value)}</pre>
+      <div class="racts">${removing
+    ? `<span class="rgone">🗑️ The request removes this key.</span><span class="spacer"></span><button class="pill sm" data-rcancel="${esc(x.key)}">Keep it</button>`
+    : `<span class="spacer"></span><button class="pill sm" data-rreset="${esc(x.key)}">${ic('close')}Remove the key</button>`}</div>`;
+  }
   function repoCard(x) {
     const [emoji, title] = splitTitle(x.title);
     const open = S.sopen.has(`repo:${x.key}`);
+    const unknown = !x.phase || x.phase.short === 'Other';
     const badge = x.source === 'default' ? '<span class="badge b-def">Default</span>' : '';
     const changed = repoChanged(x);
     const dk = repoDraftKey(x);
@@ -1817,9 +1829,9 @@
         <span class="sreset-gap"></span>
         <span class="car">›</span>
       </div>
-      <div class="sbody">${(x.control || {}).personal ? '<div class="snote rpers">👤 Each person can also set this in their personal settings, and their choice wins.</div>' : ''}${repoControl(x)}
+      <div class="sbody">${unknown ? unknownBody(x) : `${(x.control || {}).personal ? '<div class="snote rpers">👤 Each person can also set this in their personal settings, and their choice wins.</div>' : ''}${repoControl(x)}
         ${tools}
-        <div class="racts">${resettable ? `<button class="ghostbtn" data-rreset="${esc(x.key)}">${ic('reset')}Reset to default</button><span class="spacer"></span>` : ''}<button class="pill sm" data-rcancel="${esc(x.key)}" ${changed || S.rraw.has(dk) && S.rrawText.has(dk) ? '' : 'disabled'}>Cancel</button></div>
+        <div class="racts">${resettable ? `<button class="ghostbtn" data-rreset="${esc(x.key)}">${ic('reset')}Reset to default</button><span class="spacer"></span>` : ''}<button class="pill sm" data-rcancel="${esc(x.key)}" ${changed || S.rraw.has(dk) && S.rrawText.has(dk) ? '' : 'disabled'}>Cancel</button></div>`}
       </div>
     </div>`;
   }
@@ -2000,14 +2012,25 @@
     { id: 'phase:Any', match: 'Any', title: '✨ Any phase' },
     { id: 'phase:UI', match: 'UI', title: '🖥️ App & UI', keys: ['session.titleRule', 'task.nameRule', 'notify.waiting'] },
     { id: 'phase:P0', match: 'P0', title: '🏁 P0 • Start', keys: ['worktree.mode', 'branch.nameRule', 'commit.subjectRule'] },
-    { id: 'phase:P1', match: 'P1', title: '🗺️ P1 • Plan' },
+    { id: 'phase:P1', match: 'P1', title: '🗺️ P1 • Plan', keys: ['questions.level', 'approval.express', 'questions.agentAnswers', 'owner.away', 'planReview.diagram', 'humanGates.level', 'planReview.team'] },
     { id: 'phase:P3', match: 'P3', title: '🧪 P3 • Test' },
     { id: 'phase:P4', match: 'P4', title: '🔨 P4 • Build' },
-    { id: 'phase:P5', match: 'P5', title: '🚀 P5 • Review' },
+    { id: 'phase:P5', match: 'P5', title: '🚀 P5 • Review', keys: ['review.autofix', 'pullRequest.hold', 'pullRequest.draft', 'pullRequest.artifacts', 'pullRequest.description', 'pullRequest.titleRule', 'pullRequest.descriptionRule', 'pullRequest.issueComment'] },
   ];
   const inScope = (list, scope) => (scope === 'all' ? list
     : scope.startsWith('phase:') ? list.filter((x) => x.phase && x.phase.short === scope.slice(6))
       : list.filter((x) => x.group === scope));
+  // Repository settings that show first in their phase: the essential ones, then the ones that
+  // teams change most. The others keep the core's order.
+  const REPO_ORDER = [
+    'models', 'signing', 'rounds.perCause', 'rounds.perRun', 'rounds.maxCostUsd', 'publication.pushRunBranch',
+    'commit.subjectPattern', 'harnessOwned', 'links.publicHosts', 'policy', 'publication.branchMirror',
+    'signals', 'gate.allowExpress', 'planReview.diagram', 'humanGates', 'planReview.team', 'links.allowedHosts', 'planReview.reviewers',
+    'test.broadTests', 'test.ciChecks', 'staticChecks', 'repositoryChecks', 'packs.use', 'mutation.mode', 'mutation.workers', 'mutation.runawayMinutes',
+    'gate.mode', 'review.autofix', 'pullRequest.earlyDraft', 'pullRequest.titleRule', 'pullRequest.titlePattern', 'pullRequest.artifacts',
+    'review.reviewers', 'pullRequest.feedbackRounds', 'gate.exemptPaths', 'gate.botAccounts', 'screenshots.comment', 'pullRequest.skipTokens',
+    'learn.gate', 'review.rounds',
+  ];
   function phaseGroupsFor(data) {
     const keys = (data.groups || []).flatMap((g) => g.keys || []);
     const known = new Set(PHASE_GROUPS.map((g) => g.match));
@@ -2066,8 +2089,10 @@
     let any = false;
     // The same phase groups as the personal page, then the keys that adlc-next does not read.
     const repoGroups = [...PHASE_GROUPS, { id: 'phase:Other', match: 'Other', title: '🗃️ Not used by adlc-next' }];
+    const rank = (x) => { const i = REPO_ORDER.indexOf(x.key); return i < 0 ? REPO_ORDER.length : i; };
     for (const g of repoGroups) {
-      const list = (data.settings || []).filter((x) => ((x.phase && x.phase.short) || 'Other') === g.match && settingMatches(x, g.title) && (!S.schanged || x.source === 'repository' || repoHasDraft(x)));
+      const list = (data.settings || []).filter((x) => ((x.phase && x.phase.short) || 'Other') === g.match && settingMatches(x, g.title) && (!S.schanged || x.source === 'repository' || repoHasDraft(x)))
+        .map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
       if (!list.length) continue;
       any = true;
       html += `<div class="grp"><h2 class="group">${groupTitle(g)}</h2></div>${list.map(repoCard).join('')}`;
