@@ -13,7 +13,7 @@ People want a richer, friendlier view of their runs than the terminal gives. `ad
 5. The conversation panel shows the run's chat in pages of 20, from OpenCode or from a Claude Code transcript, with a one-line summary of edits and tests.
 6. The dashboard knows when OpenChamber has used a session, so the page links that session to OpenChamber. It waits longer for a page of chat than for the run list.
 7. `dashboard.logo` in `.adlc/config.json` picks the Mentimeter logo, no logo, or an image in the repository. A bad image shows the default logo and a warning.
-8. A new request starts only in an installed harness: OpenChamber, OpenCode or Claude Code. Before it starts, a clean main checkout on origin's default branch is fast-forwarded to origin.
+8. A new request starts only in an installed harness: OpenChamber, OpenCode or Claude Code. Before it starts, a clean main checkout on origin's default branch is fast-forwarded to origin. A dirty main, or main on another branch, stays as it is.
 9. The personal repository list leaves out repositories in temporary folders, for registration and for the list that the dashboard reads. The current repository always shows.
 10. The page has an Auto, Light and Dark theme, remembered in the browser. Its request field shows two hints a day, in an order that repeats only after 60 days.
 
@@ -36,7 +36,7 @@ None.
 
 - A new test file starts the web view and checks it over HTTP: flags, security, snapshot, actions, chat, logo and new requests.
 - New rows in the dashboard tests cover the OpenChamber marker, the chat page wait and the temporary-folder rule.
-- The contract's dashboard section describes the web view and the new default.
+- The contract's dashboard section gains the web view, its flags, its security rules and the new default, so the contract matches the code in this pull request.
 
 ## Changed tests
 
