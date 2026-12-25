@@ -142,7 +142,8 @@ pub fn exportable(row: &Row) -> bool {
 
 /// The export of `row`: the run's dashboard row and its session. An OpenCode session comes
 /// from the OpenCode server, with all its messages. A Claude Code session comes from its
-/// transcript, one value per line.
+/// transcript, one value per line. A Pi session comes from its session file: its header, its
+/// name and the owner's and the agent's text messages ([`super::pi::export`]).
 pub fn content(row: &Row) -> Result<Value, String> {
     let session = if row.harness == Some(crate::claude_code::HARNESS) {
         let session = super::claude_code::session(&row.session.open);
@@ -163,6 +164,12 @@ pub fn content(row: &Row) -> Result<Value, String> {
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
         json!({"id": session, "transcript": lines})
+    } else if row.harness == Some(super::pi::HARNESS) {
+        let cwd = row
+            .folder
+            .as_deref()
+            .ok_or("The run has no worktree, so its Pi session file is unknown.".to_owned())?;
+        super::pi::export(cwd, &row.session.open)?
     } else {
         let mut server = super::opencode::server()
             .ok_or("No OpenCode server answers. Start OpenCode, then export again.".to_owned())?;

@@ -59,12 +59,23 @@ const READ_TOOLS: &[&str] = &[
 
 /// The harnesses whose tool calls the guard reads. Claude Code calls reach the guard
 /// in the OpenCode names, as the Claude Code adapter maps them; unmapped tools keep
-/// their own names.
-pub const HARNESSES: &[&str] = &["opencode", "claude-code"];
+/// their own names. Pi calls keep Pi's names: see [`PI_READ_TOOLS`].
+pub const HARNESSES: &[&str] = &["opencode", "claude-code", "pi"];
 
 /// Whether the guard reads the tool calls of `harness`.
 pub fn supported_harness(harness: &str) -> bool {
     HARNESSES.contains(&harness)
+}
+
+/// Pi's built-in tools that only read and that the map does not name (contract section 8,
+/// "Pi tools"). `ls` lists a folder and `find` searches file names, as OpenCode's `list` and
+/// `glob` do. Pi's `read`, `grep`, `write`, `edit` and `bash` already have the mapped names and
+/// argument keys. A name must match exactly, in the same letter case, under `pi`.
+pub const PI_READ_TOOLS: &[&str] = &["ls", "find"];
+
+/// Whether `tool` is a read-only built-in tool of Pi.
+pub fn is_pi_read_tool(harness: &str, tool: &str) -> bool {
+    harness == "pi" && PI_READ_TOOLS.contains(&tool)
 }
 
 /// Message-only tools, by harness (contract section 8, "Message tools"). Each sends text to
@@ -527,7 +538,10 @@ pub(crate) fn classify_for_step(
             why: format!("the harness `{harness}` is not supported"),
         };
     }
-    if is_message_tool(harness, tool) || is_harness_read_tool(harness, tool, args) {
+    if is_message_tool(harness, tool)
+        || is_harness_read_tool(harness, tool, args)
+        || is_pi_read_tool(harness, tool)
+    {
         // Its arguments are a message and an address, or a query of the harness, not paths.
         return Access::Read;
     }

@@ -14,10 +14,11 @@ use std::path::PathBuf;
 pub enum Harness {
     ClaudeCode,
     OpenCode,
+    Pi,
 }
 
 impl Harness {
-    pub const ALL: [Self; 2] = [Self::ClaudeCode, Self::OpenCode];
+    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::OpenCode, Self::Pi];
 
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|harness| harness.name() == name)
@@ -28,6 +29,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::OpenCode => "opencode",
+            Self::Pi => "pi",
         }
     }
 
@@ -35,6 +37,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => "Claude Code",
             Self::OpenCode => "OpenCode",
+            Self::Pi => "Pi",
         }
     }
 
@@ -42,6 +45,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => 0,
             Self::OpenCode => 1,
+            Self::Pi => 2,
         }
     }
 }
@@ -68,7 +72,7 @@ impl State {
 }
 
 /// The state of each harness.
-pub struct States([State; 2]);
+pub struct States([State; 3]);
 
 impl States {
     pub fn get(&self, harness: Harness) -> State {
@@ -93,6 +97,9 @@ fn installed(harness: Harness) -> bool {
         Harness::OpenCode => {
             opencode_config().is_ok_and(|config| crate::doctor::opencode_installed(&config))
         }
+        Harness::Pi => {
+            crate::pi_install::target().is_ok_and(|dir| crate::pi_install::installed(&dir))
+        }
     }
 }
 
@@ -105,6 +112,7 @@ fn detected(harness: Harness) -> bool {
         Harness::OpenCode => {
             opencode_config().is_ok_and(|config| crate::doctor::opencode_detected(&config))
         }
+        Harness::Pi => on_path("pi") || crate::pi_install::target().is_ok_and(|dir| dir.is_dir()),
     }
 }
 
@@ -122,7 +130,7 @@ fn on_path(program: &str) -> bool {
 /// Each harness's state: the record's entry, or else whether its adapter is installed.
 pub(crate) fn states() -> io::Result<States> {
     let record = crate::settings::harness_record()?;
-    let mut states = [State::None; 2];
+    let mut states = [State::None; 3];
     for harness in Harness::ALL {
         states[harness.index()] = match record.get(harness.name()).and_then(Value::as_str) {
             Some("on") => State::On,
@@ -205,7 +213,7 @@ pub fn detection() -> io::Result<Value> {
         "harnesses": harnesses,
         "found": names,
         "next": match names.as_slice() {
-            [] => "Install OpenCode or Claude Code, or name a harness: adlc-next setup claude-code|opencode".to_string(),
+            [] => "Install OpenCode, Claude Code or Pi, or name a harness: adlc-next setup claude-code|opencode|pi".to_string(),
             [one] => format!("Ask the person whether to set up {one}, then run adlc-next setup {one}"),
             _ => format!(
                 "Ask the person which of {} to set up, then run adlc-next setup with those names",
@@ -267,7 +275,7 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
         }
         if found.is_empty() {
             return Err(io::Error::other(
-                "No harness found: neither OpenCode nor Claude Code looks installed. Install one, or name it: adlc-next setup claude-code|opencode",
+                "No harness found: none of OpenCode, Claude Code and Pi looks installed. Install one, or name it: adlc-next setup claude-code|opencode|pi",
             ));
         }
         writeln!(out, "setup: found {}", titles(&found))?;
@@ -276,7 +284,7 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
         } else {
             writeln!(
                 out,
-                "setup: no terminal to ask in, so setup connects each harness it found. Name harnesses to choose: adlc-next setup claude-code|opencode"
+                "setup: no terminal to ask in, so setup connects each harness it found. Name harnesses to choose: adlc-next setup claude-code|opencode|pi"
             )?;
             found
         };
@@ -287,7 +295,7 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
     }
     let pin = crate::doctor::adapter_pin()?;
     // Refuse before any change, so no harness is left half set up.
-    let opencode = preflight(&chosen)?;
+    let (opencode, pi) = preflight(&chosen)?;
     let mut restart = Vec::new();
     for harness in &chosen {
         match harness {
@@ -312,6 +320,12 @@ fn setup_inner(options: &SetupOptions, out: &mut impl Write) -> io::Result<()> {
                 };
                 if crate::claude_install::enable(&target, project, &pin, out)? {
                     restart.push("Restart Claude Code for the hook change to take effect.");
+                }
+            }
+            Harness::Pi => {
+                let dir = pi.as_deref().expect("checked Pi folder");
+                if crate::pi_install::enable(dir, &pin, out)? {
+                    restart.push("Run /reload in Pi, or start a new Pi session, for this change to take effect.");
                 }
             }
         }
@@ -389,13 +403,21 @@ pub fn uninstall(out: &mut impl Write) -> i32 {
 
 /// Removes the adapters of `harnesses`. Returns the restart lines for the harnesses that changed.
 fn remove(harnesses: &[Harness], out: &mut impl Write) -> io::Result<Vec<&'static str>> {
-    let opencode = preflight(harnesses)?;
+    let (opencode, pi) = preflight(harnesses)?;
+    // OpenCode and Pi read the `adlc-next` skill from the shared agent skills folder. It stays
+    // while one of them stays set up.
+    let states = states()?;
+    let keep_shared_skill = |removed: Harness| {
+        [Harness::OpenCode, Harness::Pi].into_iter().any(|other| {
+            other != removed && !harnesses.contains(&other) && states.get(other) == State::On
+        })
+    };
     let mut restart = Vec::new();
     for harness in harnesses {
         match harness {
             Harness::OpenCode => {
                 let config = opencode.as_deref().expect("checked OpenCode folder");
-                if crate::doctor::remove_opencode(config)? {
+                if crate::doctor::remove_opencode(config, keep_shared_skill(Harness::OpenCode))? {
                     restart.push("Restart OpenCode for this change to take effect. Existing runs are not stopped.");
                 }
             }
@@ -405,6 +427,12 @@ fn remove(harnesses: &[Harness], out: &mut impl Write) -> io::Result<Vec<&'stati
                     restart.push("Restart Claude Code for the hook change to take effect.");
                 }
             }
+            Harness::Pi => {
+                let dir = pi.as_deref().expect("checked Pi folder");
+                if crate::pi_install::remove(dir, keep_shared_skill(Harness::Pi))? {
+                    restart.push("Run /reload in Pi, or start a new Pi session, for this change to take effect.");
+                }
+            }
         }
     }
     Ok(restart)
@@ -412,17 +440,26 @@ fn remove(harnesses: &[Harness], out: &mut impl Write) -> io::Result<Vec<&'stati
 
 /// The checks that must pass before any harness changes. Returns the OpenCode folder when
 /// `harnesses` holds OpenCode: it refuses when OpenCode reads another folder, or when an
-/// adapter folder is a symlink.
-fn preflight(harnesses: &[Harness]) -> io::Result<Option<PathBuf>> {
+/// adapter folder is a symlink. Returns the Pi agent folder when `harnesses` holds Pi: it
+/// refuses when a path that the Pi adapter owns is a symlink.
+type Folders = (Option<PathBuf>, Option<PathBuf>);
+fn preflight(harnesses: &[Harness]) -> io::Result<Folders> {
     if harnesses.contains(&Harness::ClaudeCode) {
         claude_target()?;
     }
+    let pi = if harnesses.contains(&Harness::Pi) {
+        let dir = crate::pi_install::target()?;
+        crate::pi_install::preflight(&dir)?;
+        Some(dir)
+    } else {
+        None
+    };
     if !harnesses.contains(&Harness::OpenCode) {
-        return Ok(None);
+        return Ok((None, pi));
     }
     let config = crate::doctor::opencode_folder()?;
     crate::doctor::check_integration_paths(&config)?;
-    Ok(Some(config))
+    Ok((Some(config), pi))
 }
 
 fn finish(verb: &str, result: io::Result<()>, out: &mut impl Write) -> i32 {

@@ -1347,11 +1347,13 @@ fn open_with_prompt(path: &Path, prompt: &str, harness: Harness) -> Option<(Stri
     let program = match harness {
         Harness::OpenCode => "opencode",
         Harness::ClaudeCode => "claude",
+        Harness::Pi => "pi",
     };
     let open = match harness {
         _ if !carried || prompt.is_empty() => program.to_string(),
         Harness::OpenCode => format!("{program} --prompt {}", quote(prompt)),
-        Harness::ClaudeCode => format!("{program} {}", quote(prompt)),
+        // Pi runs a first message that starts with `/` as its extension command.
+        Harness::ClaudeCode | Harness::Pi => format!("{program} {}", quote(prompt)),
     };
     let command = if cfg!(windows) {
         format!("Set-Location -LiteralPath {}; {open}", quote(folder))

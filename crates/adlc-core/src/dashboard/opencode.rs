@@ -26,9 +26,11 @@ pub fn plain_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// The rows of OpenCode runs. A Claude Code or Pi run never reaches the OpenCode server.
 fn opencode_rows(rows: &[Row]) -> impl Iterator<Item = &Row> {
-    rows.iter()
-        .filter(|row| row.harness != Some(crate::claude_code::HARNESS))
+    rows.iter().filter(|row| {
+        row.harness != Some(crate::claude_code::HARNESS) && row.harness != Some(super::pi::HARNESS)
+    })
 }
 
 /// The distinct `session.open` ids of the OpenCode rows of `rows` that are safe in a URL path.

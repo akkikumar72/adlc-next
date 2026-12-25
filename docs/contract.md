@@ -10901,23 +10901,23 @@ network or a model. When its answer is not ready within 50 ms, it prints nothing
 
 #### Setup, disable or uninstall
 
-`setup` connects the core to agent harnesses: OpenCode and Claude Code. `disable` and `uninstall` undo it. These
+`setup` connects the core to agent harnesses: OpenCode, Claude Code and Pi. `disable` and `uninstall` undo it. These
 commands take no `--session` or `--run`.
 
 | Command | What it does |
 |---|---|
-| `setup [claude-code] [opencode]` | Installs the adapter of each named harness, and records it as `on`. |
+| `setup [claude-code] [opencode] [pi]` | Installs the adapter of each named harness, and records it as `on`. |
 | `setup` | Finds the harnesses on this machine and offers them, see below. |
 | `setup --project` | Also adds the Claude Code hooks and MCP server to the current repository. Implies `claude-code`. |
 | `setup --detect` | Prints the harnesses that `setup` finds as JSON, and changes nothing. |
-| `disable [claude-code] [opencode]` | Removes the adapter of each named harness, or of each harness that is `on`, and records it as `off`. |
+| `disable [claude-code] [opencode] [pi]` | Removes the adapter of each named harness, or of each harness that is `on`, and records it as `off`. |
 | `uninstall` | Removes every adapter and the record. |
 
-Usage errors: a name other than `claude-code` or `opencode`, a name given twice, `--project` with names that leave
-out `claude-code`, `--detect` with anything else, and any argument to `uninstall`.
+Usage errors: a name other than `claude-code`, `opencode` or `pi`, a name given twice, `--project` with names that
+leave out `claude-code`, `--detect` with anything else, and any argument to `uninstall`.
 
-**Detection.** A harness is found when its program is on `PATH` (`claude`, `opencode`) or its config folder exists
-(the Claude Code folder below, the OpenCode config folder). A bare `setup` offers each harness that is found or that
+**Detection.** A harness is found when its program is on `PATH` (`claude`, `opencode`, `pi`) or its config folder
+exists (the Claude Code folder below, the OpenCode config folder, the Pi agent folder). A bare `setup` offers each harness that is found or that
 has a record entry:
 
 - With a terminal on stdin and stdout, it asks `Set up <harness>? [Y/n]` for each one. Enter means yes.
@@ -10964,7 +10964,7 @@ file.
 and an organisation policy cannot lock it.
 
 - A harness without an entry is `on` when its adapter is installed (the Claude Code `hook.mjs`, the OpenCode
-  `index.ts`), and `none` otherwise.
+  `index.ts`, the Pi `extensions/adlc-next/index.ts`), and `none` otherwise.
 - A personal settings file that is not JSON has no record. Without a personal settings file, the commands keep no
   record and say so, and the installed files decide.
 - Doctor, and so `update`, refreshes the adapter of each harness that is `on`, and only those. It never sets up a
@@ -10983,7 +10983,24 @@ binary. For a package-managed binary, it uses the package manager when safe, or 
 `adlc-pr-artifact` skills in the OpenCode config folder and the `adlc-next` skill at
 `~/.agents/skills/adlc-next/SKILL.md`, then the plugin, so that OpenCode never loads a plugin whose skills are
 missing. When the plugin install fails, the record keeps its old entry. `disable opencode` and `uninstall` remove the
-plugin files and the skills.
+plugin files and the skills. `disable opencode` keeps `~/.agents/skills/adlc-next/SKILL.md` while Pi stays `on`.
+
+**Pi.** The Pi agent folder is `PI_CODING_AGENT_DIR`, with a leading `~` read as the home folder, or `.pi/agent` in
+the home folder. It must be an absolute folder without `..` parts. The adapter files in that folder are
+`skills/adlc-next-report-issue/SKILL.md`, `skills/adlc-next-user-config/SKILL.md`, `skills/adlc-pr-artifact/SKILL.md`,
+`skills/adlc-pr-artifact/assets/starter.html`, `extensions/adlc-next/binary.json` and
+`extensions/adlc-next/index.ts`, written in that order. `setup pi` also writes the `adlc-next` skill at
+`~/.agents/skills/adlc-next/SKILL.md`, which Pi reads. The skills are the OpenCode skills of the same names; the
+report skill reads the pin at `../../extensions/adlc-next/binary.json` relative to its folder.
+
+- Each command refuses before it changes a file when an adapter path is a symbolic link or has the wrong kind.
+  Doctor removes such a link and writes the file.
+- `disable pi` and `uninstall` remove the adapter files, the extension first, and then each adapter folder that is
+  empty. `extensions`, `skills`, `settings.json` and every other file of the folder stay. `disable pi` keeps the
+  shared `adlc-next` skill while OpenCode stays `on`.
+- Setup and disable print `Run /reload in Pi, or start a new Pi session, for this change to take effect.` when a file
+  changed. Doctor prints `pi-adapter: up to date (<folder>)`, or `pi-adapter: updated; run /reload in Pi, or start a
+  new Pi session, to load it (<folder>)` when it rewrote a file. Doctor prints no Pi line when Pi is not `on`.
 
 **Claude Code.** The Claude Code folder is `CLAUDE_CONFIG_DIR`, or `.claude` in the home folder. The adapter files are
 `adlc-next/hook.mjs`, `adlc-next/binary.json`, `commands/adlc-next-update.md`,
@@ -13333,8 +13350,8 @@ acted on. An `n` answer keeps it.
   owner presses Enter to return. The line then says whether the run was resumed.
 - **Message.** `m` sends one message to the OpenCode sessions of the runs that it acts on. It asks
   `💬 Message run #<N>: ` or `💬 Message <K> runs (#…): ` and the owner types the text, then Enter. Escape sends nothing.
-  An empty text keeps the prompt open. It skips, and names in the result, a run that runs in Claude Code, that is not
-  open, that waits for the owner's answer, or whose session is unknown or gone. The message goes to the session's queue
+  An empty text keeps the prompt open. It skips, and names in the result, a run that runs in Claude Code or Pi, that
+  is not open, that waits for the owner's answer, or whose session is unknown or gone. The message goes to the session's queue
   as the owner's message. The line names where it went, the skipped runs and the first failure.
 - **New request.** `n` asks `🆕 New request in <repo>: /adlc-next <text>`. The command prefix is part of the prompt and
   is dimmed on a capable terminal, so the owner does not type it. On Enter, the live view starts a new OpenCode session
@@ -13359,7 +13376,9 @@ acted on. An `n` answer keeps it.
   - A typed path that names an existing file asks `File exists. Overwrite <path>? [y/N]`. Only `y` overwrites. Any
     other key returns to the prompt with the typed path. A missing folder keeps the prompt open and says why.
   - The file is `{"adlcExport":1,"run":<the row's JSON>,"harness":…,"session":…}`. For OpenCode, `session` is
-    `{session, messages}` from the server. For Claude Code, it is `{id, transcript}`, the transcript's JSON lines.
+    `{session, messages}` from the server. For Claude Code, it is `{id, transcript}`, the transcript's JSON lines. For
+    Pi, it is `{id, version, timestamp, cwd, name, messages}` from the session file ("Pi session name and tokens"):
+    each message is `{speaker, at, text}`, with `speaker` `owner` or `agent`.
   - The line names the saved file and its size, the skipped runs and the first failure.
 
 **Away answers and team review.**
@@ -13606,7 +13625,7 @@ A row has more fields that appear only when they apply:
 - `runningCheck` is the same field that `status` gives (§7.2, "`status`: a running check"). It shows what a running
   `done` call checks now.
 - `session.title` and `session.tokens` are the name and the token total of a Claude Code session ("Claude Code
-  session name, tokens and activity" below).
+  session name, tokens and activity" below) or of a Pi session ("Pi session name and tokens" below).
 - `times.stopped` is when the owner stopped a `stopped` run: the stop time that `state.json` saved, or else the last
   event.
 
@@ -13628,19 +13647,23 @@ The fields follow these rules:
 - A done run uses the last step and full progress. Other states keep the saved open step and completed-step count.
 - `questions` entries contain only `id` and `text`.
 - `handover` is the text of the open handover question, or null.
-- `harness` is the harness that started the run: `claude-code` or `opencode`. `start` records it in `state.json` as
-  `harness_name`. It is `claude-code` when the session has a session-start record (§8), and `opencode` for any other
-  start with a harness report. A run file from an older core has none. Then the row is `claude-code` when the holder
-  session has a session-start record, else `opencode`. An unreadable `state.json` gives null.
+- `harness` is the harness that started the run: `claude-code`, `opencode` or `pi`. `start` records it in
+  `state.json` as `harness_name`. It is `claude-code` when the session has a session-start record (§8). Otherwise it
+  is the `name` of the start's harness report (§8, "The `harness` report"), or `opencode` for a report without a name.
+  A run file from an older core has none. Then the row is `claude-code` when the holder session has a session-start
+  record, else `opencode`. An unreadable `state.json` gives null.
 - `session.open` follows the holder's recorded parents. It stops at 32 links or at a repeated session. For a Claude
   Code run, a child session `<session_id>:<agent_id>` then becomes `<session_id>`.
 - `folder` is the worktree whose branch matches the run.
 - `open` is null without that folder or without a holder session. For an OpenCode run, the command is
-  `opencode --session <session.open>`. For a Claude Code run, it is `claude --resume <session.open>`. It is also null
-  for a Claude Code run whose session id is not 1 to 128 ASCII letters, digits, `_` and `-`, or starts with `-`, and
-  for a Claude Code cloud session, which runs in a container that this computer cannot open.
+  `opencode --session <session.open>`. For a Claude Code run, it is `claude --resume <session.open>`. For a Pi run, it
+  is `pi --session <session.open>`, which resumes the session in its own working folder. It is also null for a Claude
+  Code run whose session id is not 1 to 128 ASCII letters, digits, `_` and `-`, or starts with `-`, for a Pi run whose
+  session id is not 1 to 128 ASCII letters, digits, `_`, `-` and `.` that starts with a letter or digit, and for a
+  Claude Code cloud session, which runs in a container that this computer cannot open.
 - For an OpenCode run, `gone` and `busy` come from a running OpenCode server. Without one, they are null. For
-  a Claude Code run, they come from the session's own files. Each one is about the session that `--open` opens.
+  a Claude Code run, they come from the session's own files. For a Pi run, `gone` comes from the session file and
+  `busy` is null. Each one is about the session that `--open` opens.
 
 **Claude Code session name, tokens and activity.** The dashboard reads the files of the Claude Code session that
 `--open` opens. It never asks the OpenCode server about it. Every failure leaves the field null.
@@ -13661,6 +13684,26 @@ The fields follow these rules:
   live view shows the total under Where.
 - `busy` comes from the hook stamps (§8, "Claude Code activity stamps"). It is true when the last tool call is newer
   than the last turn end and at most 30 minutes old. Otherwise it is false. With no stamp, it is null.
+
+**Pi session name and tokens.** The dashboard reads the session file of the Pi session that `--open` opens. It never
+asks the OpenCode server about it. Every failure leaves the field null. The
+[Pi tests](../crates/adlc-core/src/dashboard/pi.rs) pin these rules.
+
+- Pi keeps one JSON Lines file for each session. The dashboard looks for it in the folder that
+  `PI_CODING_AGENT_SESSION_DIR` names. Without that variable, it looks in `<agent>/sessions/--<folder>--`. `<agent>` is
+  the Pi agent folder: `PI_CODING_AGENT_DIR`, or `.pi/agent` in the home folder. `<folder>` is the run's worktree,
+  without its leading separator, with each `/`, `\` and `:` made `-`. The real path of the worktree is tried too.
+- The file is a regular file whose name ends in `_<session.open>.jsonl`, at most 64 MiB. When several match, the
+  last name in sort order counts. Its first line must be the header of the session: `type` `session` and the `id`.
+- A found file makes `gone` false. No file leaves `gone` null, because the session can keep its files in a folder
+  that the dashboard does not know, such as one from Pi's `sessionDir` setting.
+- Each complete line is one JSON object. A line that is not one, and a last line without a line end, are skipped.
+- `session.title` is the `name` of the last `session_info` line, with its ends trimmed. An empty name clears it.
+- `session.tokens` is the sum of `input`, `output`, `cacheRead` and `cacheWrite` of the `usage` of each `message` line
+  whose message `role` is `assistant`.
+- The Chat section and the export read only the text of `user` and `assistant` messages. Tool calls, tool results,
+  thinking, system prompts and extension data stay out. The export holds the header's `id`, `version`, `timestamp`
+  and `cwd`, the session name and these messages.
 
 **OpenCode session name and activity.** Every failure leaves `gone` and `busy` null and the name
 unknown. The dashboard then works as without a server.
@@ -17888,10 +17931,12 @@ name.
 - The brief still fits 450 words.
 - An unmappable field is `null`.
 - `unmapped` lists `{field, reason, next}` for each missing `model` or `agent`. When both map, `unmapped` is `null`.
-- The agent repairs the named mapping before it dispatches. The one exception is the model entry without
-  `modelPerDispatch`, below.
+- The agent repairs the named mapping before it dispatches. The exceptions are the model entry without
+  `modelPerDispatch`, below, and the agent entry of a harness without subagents.
 - Without a `harness` report, as in the plain CLI, `dispatch` also has `selfDispatch`: `No harness agents: act as the
-  <role> yourself, or start a subagent with this brief.` With a report, `selfDispatch` is absent.
+  <role> yourself, or start a subagent with this brief.` A report with an empty `agents` list, such as the Pi
+  adapter's, also gets it: the harness runs no subagents. Its agent entry in `unmapped` then says `The harness runs no
+  subagents.` and names no repair. With any other report, `selfDispatch` is absent.
 - Without `modelPerDispatch`, `gatewayModel` and `model` are `null`, with an explicit unmapped-model entry. There is
   no silent default.
   - The entry's next action is not a repair. The agent dispatches without a model, and the harness uses its own model.
@@ -20659,6 +20704,10 @@ capabilities.
 {"harness":{"modelProvider":"bridge","modelBaseURL":"https://example.test/v1","modelNaming":"provider-prefix","agents":["general"],"defaultAgent":"general"}}
 ```
 
+- `name` is optional: `opencode` or `pi`, the adapter that sends the report. `start` records it as the run's
+  harness, `harness_name` in `state.json`, which the dashboard shows. A report without it comes from the OpenCode
+  adapter. Any other value refuses
+  `bad-request`. The Claude Code adapter names its harness through its session-start record instead.
 - `modelNaming` is `provider-prefix` or `gateway`.
   - `provider-prefix` gives `<modelProvider>/<gatewayModel>`, plus `#<effort>` when the dispatch has an effort.
   - `gateway` gives the gateway id unchanged.
@@ -21969,6 +22018,37 @@ The planning [tests](../crates/adlc-next/tests/it/planning.rs)
 `tool-before.hook-*` and `tool-before.*-variable-program` [vectors](../conformance/vectors/path-rules/tool-before.jsonl)
 pin these rules.
 
+#### The Pi adapter
+
+The Pi adapter is one extension of the [Pi](https://pi.dev) coding agent, in [adapters/pi](../adapters/pi/README.md).
+Pi loads it from `<agent>/extensions/adlc-next/index.ts`. `<agent>` is `PI_CODING_AGENT_DIR`, or `.pi/agent` in the
+home folder. The extension starts `adlc-next serve` in the session's working folder on its first request and sends
+each request with the session id that Pi gives.
+
+| Pi event or registration | Request to the core | What the extension does with the reply |
+|---|---|---|
+| `tool_call`, before every tool call | `tool-before` with `tool`, `args` and `harness: "pi"` | Returns `{block: true, reason}` unless the decision is `allow` |
+| `agent_settled`, when Pi stops work on a prompt | `turn-ended` with `harness: "pi"` and a new `turnId`, or `aborted: true` | Sends a nudge as an extension message that starts a turn, sets the session title and wakes at `wakeAfterMs` |
+| The `adlc_next` tool | The action, with the harness report (`name: "pi"`) at `start` and `next` | Returns the reply as JSON text, without `forward` |
+| The `/adlc-next` and `/adlc-next-update` commands | `command` | Sends the reply's text as the person's message. The next `start` carries a saved `request` |
+| The `question` tool | None | Asks each entry of a `questionPrompt` in Pi's select dialog. The agent submits the answers with `answer` |
+
+- The extension reports `toolHook`, `turnEnded` and `commandExpansion`, and `questions` when the session has a
+  dialog UI. It reports no `subagents`, `modelPerDispatch`, `approvalPrompt`, `approvalPage`, `confirmPrompt`,
+  `notifications`, `usage` or `judgeDispatch`. The owner approves a plan in a terminal or relays a chat approval with
+  `approve`.
+- Its harness report has `agents: []` and the session's model as `sessionModel`.
+- It sets the core's session title only while the session has no name, or has the name that it set last. A name that
+  the person gives stays.
+- When the core cannot start, stops or sends an invalid reply, every tool call passes with one warning, except the
+  `adlc_next` tool. In eval mode, every call is blocked. A later call starts a new core at least five seconds after
+  the failure.
+- While the first `serve` process holds a request, tool checks and the owner's verbs go to a second one, so a long
+  `done` cannot hold them up. An aborted `done` sends `cancel`.
+- It finds the core as the Claude Code hook does: `ADLC_NEXT_BIN`, then `binary.json` beside the extension, then
+  `adlc-next` in the first absolute `PATH` folder that holds it.
+- The [extension tests](../adapters/pi/test/extension.test.mjs) pin these rules.
+
 #### Merged learnings at session start
 
 The `session-start` context ends with a short summary of the repository's **merged learnings**: the active ledger
@@ -22247,6 +22327,7 @@ does not fail doctor.
 | Line | When |
 |---|---|
 | `harness: claude-code (CLAUDECODE is set)` | `CLAUDECODE` is set and is not `0`. |
+| `harness: pi (PI_SESSION_ID is set)` | Otherwise, `PI_SESSION_ID` is set. Pi's `bash` tool sets it in the shell of each call. |
 | `harness: openchamber (OPENCHAMBER_RUNTIME is set)` | Otherwise, `OPENCHAMBER_RUNTIME` is set. |
 | `harness: opencode (OPENCODE is set)` | Otherwise, `OPENCODE` is set. |
 | `harness: none detected (…)` | None of these is set. |
@@ -22332,7 +22413,7 @@ the harness is unknown. This happens when the session-start hook did not run in 
 - A refusal, and a reply outside Claude Code, have no `harnessUnknown`.
 
 The `harness:` line, the `claude-code-session:` line, the `claude-code-model:` line and `harnessUnknown` only inform. The agent's shell can set
-`CLAUDECODE`, `OPENCODE`, `OPENCHAMBER_RUNTIME` and `CLAUDE_CODE_SESSION_ID`. So no gate, guard, grant, eval check or
+`CLAUDECODE`, `PI_SESSION_ID`, `OPENCODE`, `OPENCHAMBER_RUNTIME` and `CLAUDE_CODE_SESSION_ID`. So no gate, guard, grant, eval check or
 step decision reads these variables, and none of them changes what the core allows. The hand-off to a worktree (§7.1,
 "In OpenChamber") reads `OPENCHAMBER_RUNTIME` only to choose who creates the worktree.
 
@@ -22372,6 +22453,10 @@ list `protected`.
   context line, so the agent sends it as a remove-and-add pair, or changes the file with the edit tool.
 - OpenCode's `write`, `edit` and `multiedit` name their file under `filePath` or `path`. The core denies the call
   when a present key is not a string. It also denies the call when the two keys name different text.
+- Pi's tool calls reach the guard with `harness` `pi`, in Pi's own names. Pi's `read`, `grep`, `write`, `edit` and
+  `bash` have the mapped names and name their file under `path` or their command under `command`. Pi's `ls` and
+  `find` only read, as `list` and `glob` do (`PI_READ_TOOLS` in [tools.rs](../crates/adlc-paths/src/tools.rs)). Under
+  any other harness, `ls` and `find` are unmapped tools. The `tool-before.pi-*` vectors pin these rules.
 - The `adlc_next` tool writes nothing itself. The core checks each of its actions. So the guard never reads its
   arguments, such as `params`, `run` or `step`, as paths or commands, also in a step with protected files.
 

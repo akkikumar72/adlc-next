@@ -34,7 +34,8 @@ every line. In a terminal, doctor groups the lines under headings and marks each
 | `plugin:` | The folder of the OpenCode plugin. | On `installed` or `updated, restart OpenCode once`, restart OpenCode. On `not set up` or `disabled`, run `adlc-next setup opencode` if you use OpenCode. |
 | `claude-code-adapter:` | Whether the Claude Code adapter files match this core. Doctor shows it only while Claude Code is set up. | On `updated`, start a new Claude Code session. |
 | `claude-code-hooks:` | Whether the Claude Code hooks are in place and can run. | On `not installed`, `missing` or `not active`, follow the printed fix. Then start a new Claude Code session. |
-| `harness:` | The harness whose shell runs doctor: `claude-code`, `opencode`, `openchamber` or `none detected`. | Nothing. |
+| `pi-adapter:` | Whether the Pi extension and skills match this core. Doctor shows it only while Pi is set up. | On `updated`, run `/reload` in Pi or start a new Pi session. |
+| `harness:` | The harness whose shell runs doctor: `claude-code`, `pi`, `opencode`, `openchamber` or `none detected`. | Nothing. |
 | `claude-code-session:` | Whether the session-start hook recorded the Claude Code session that runs doctor. | On `missing`, start a new session after `adlc-next setup claude-code`. For a cloud session, see [cloud sessions](../adapters/claude-code/README.md#cloud-sessions). |
 | `claude-code-mcp:` | Whether Claude Code loads the `adlc-next` MCP server, which gives the agent the `adlc_next` tool. | On `missing` or `unsure`, follow the printed steps. For a cloud session, see [the tool in a cloud session](../adapters/claude-code/README.md#the-adlc_next-tool-in-a-cloud-session). |
 | `skill:`, `settings-skill:` | The installed skills. | Nothing. |

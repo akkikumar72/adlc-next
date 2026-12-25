@@ -258,12 +258,19 @@ fn failed_start_refs_note(
 /// run in `common_dir` already uses is skipped too, so each run folder belongs
 /// to one run (contract §2, "Run folders").
 /// The harness that starts a run for `session`. A Claude Code session has a session-start
-/// record. Any other harness report comes from the OpenCode adapter. A start with no report names no harness.
-fn harness_name(common_dir: &Path, session: &str, reported: bool) -> Option<String> {
+/// record. Any other harness report names its adapter in `name`, and a report without a name
+/// comes from the OpenCode adapter. A start with no report names no harness.
+fn harness_name(common_dir: &Path, session: &str, report: Option<&Value>) -> Option<String> {
     if crate::claude_code::started_by_claude_code(common_dir, session) {
         Some(crate::claude_code::HARNESS.to_string())
     } else {
-        reported.then(|| "opencode".to_string())
+        report.map(|report| {
+            report
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("opencode")
+                .to_string()
+        })
     }
 }
 
@@ -1340,7 +1347,7 @@ impl Engine {
                 asked: BTreeMap::new(),
                 planning_questions: BTreeMap::new(),
                 capabilities,
-                harness_name: harness_name(&repo.common_dir, session, harness.is_some()),
+                harness_name: harness_name(&repo.common_dir, session, harness.as_ref()),
                 harness,
                 nudges: BTreeMap::new(),
                 ended_turns: BTreeMap::new(),

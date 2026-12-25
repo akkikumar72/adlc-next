@@ -891,6 +891,77 @@ fn claude_code_runs_open_with_resume_and_read_their_own_files() {
 }
 
 #[test]
+fn pi_runs_open_with_their_session_and_read_their_session_file() {
+    const ID: &str = "0b9f1c2e-1d2a-4c55-9a77-6f3c2a1b0e9d";
+    let header = format!(
+        r#"{{"type":"session","version":3,"id":"{ID}","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work/repo"}}"#
+    );
+    let named = r#"{"type":"session_info","id":"i1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","name":"[ADLC] Synthetic note"}"#;
+    let answer = r#"{"type":"message","id":"a1","parentId":"i1","timestamp":"2026-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done"}],"usage":{"input":1000,"output":234,"cacheRead":0,"cacheWrite":0},"stopReason":"stop","timestamp":1767225602000}}"#;
+    // (label, session file lines, or none, expected session)
+    let table = [
+        (
+            "named",
+            Some(vec![header.clone(), named.into(), answer.into()]),
+            json!({"holder":ID,"open":ID,"gone":false,"busy":null,"title":"[ADLC] Synthetic note","tokens":1234}),
+        ),
+        (
+            "no-file",
+            None,
+            json!({"holder":ID,"open":ID,"gone":null,"busy":null}),
+        ),
+        // A file whose header names another session tells nothing.
+        (
+            "other-session",
+            Some(vec![header.replace(ID, "another-session"), named.into()]),
+            json!({"holder":ID,"open":ID,"gone":null,"busy":null}),
+        ),
+    ];
+    for (label, lines, expected) in table {
+        let (path, common, mut st) = fixture(&format!("dashboard-pi-{label}"));
+        st.branch = git::discover(&path).unwrap().branch;
+        st.session = ID.into();
+        st.harness_name = Some("pi".into());
+        save(&common, &st, NOW);
+        let json = |output: Output| -> Value {
+            assert!(output.status.success(), "{label}: {output:?}");
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let before = json(cli(&path, &["dashboard", "--json"]));
+        let folder = Path::new(before["runs"][0]["folder"].as_str().unwrap()).to_path_buf();
+        if let Some(lines) = lines {
+            let file = path
+                .join(".pi/agent/sessions")
+                .join(adlc_core::dashboard::pi::folder_name(&folder))
+                .join(format!("2026-01-01T00-00-00-000Z_{ID}.jsonl"));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+        }
+        let value = json(cli(&path, &["dashboard", "--json"]));
+        let row = &value["runs"][0];
+        assert_eq!(row["harness"], "pi", "{label}");
+        assert_eq!(row["session"], expected, "{label}");
+        assert_eq!(
+            row["open"]["command"],
+            json!(["pi", "--session", ID]),
+            "{label}"
+        );
+        assert_eq!(row["open"]["cwd"], before["runs"][0]["folder"], "{label}");
+        // The dashboard never asks the OpenCode server about a Pi run.
+        let view = snapshot(&path, false);
+        assert!(
+            dashboard::opencode::session_ids(&view.runs).is_empty(),
+            "{label}"
+        );
+        let command = dashboard::live::open_command(&view.runs[0]).unwrap();
+        assert!(
+            command.ends_with(&format!("'pi' '--session' '{ID}'")),
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn snapshot_keeps_unchecked_session_data_but_opening_validates_it() {
     let (path, common, mut st) = fixture("dashboard-open-unchecked");
     st.branch = git::discover(&path).unwrap().branch;

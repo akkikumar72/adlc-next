@@ -472,7 +472,7 @@ fn run(args: Vec<String>) -> Result<i32, Usage> {
         return adlc_core::update::main(&rest, yes == 1).map_err(usage);
     }
     if matches!(verb.as_str(), "setup" | "disable" | "uninstall") {
-        let usage_text = "Use adlc-next setup [claude-code] [opencode] [--project] [--detect], adlc-next disable [claude-code] [opencode] or adlc-next uninstall, without --session or --run. --project needs Claude Code, and --detect takes nothing else.";
+        let usage_text = "Use adlc-next setup [claude-code] [opencode] [pi] [--project] [--detect], adlc-next disable [claude-code] [opencode] [pi] or adlc-next uninstall, without --session or --run. --project needs Claude Code, and --detect takes nothing else.";
         if explicit_session || run_id.is_some() {
             return Err(usage(usage_text));
         }

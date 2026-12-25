@@ -410,7 +410,7 @@ See [configuration](configuration.md) for the settings that people change most.
 
 ## What is not built yet
 
-- Adapters for harnesses other than OpenCode and Claude Code.
+- Adapters for harnesses other than OpenCode, Claude Code and Pi.
 - Windows support.
 - An operating-system sandbox for the agent.
 - Pull requests from forks, and git hosts other than GitHub, in the gate.

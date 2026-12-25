@@ -3,6 +3,9 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Harness {
+    /// The adapter that sent the report, one of [`ADAPTER_NAMES`]. An adapter that names none
+    /// is the OpenCode adapter.
+    pub name: Option<String>,
     pub model_provider: Option<String>,
     pub model_base_url: Option<String>,
     pub model_naming: ModelNaming,
@@ -18,6 +21,10 @@ pub struct Harness {
 /// The most model ids that a `harness` report may list.
 pub const MAX_MODELS: usize = 2000;
 
+/// The adapter names that a `harness` report may give under `name`. The Claude Code adapter
+/// names its harness through its session-start record instead.
+pub const ADAPTER_NAMES: &[&str] = &["opencode", "pi"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelNaming {
     ProviderPrefix,
@@ -32,6 +39,7 @@ impl Harness {
             .ok_or_else(|| invalid("expected an object".into()))?;
         for field in object.keys() {
             if ![
+                "name",
                 "modelProvider",
                 "modelBaseURL",
                 "modelNaming",
@@ -43,10 +51,22 @@ impl Harness {
             .contains(&field.as_str())
             {
                 return Err(invalid(format!(
-                    "unknown field `{field}`, expected one of `modelProvider`, `modelBaseURL`, `modelNaming`, `agents`, `defaultAgent`, `sessionModel`, `models`"
+                    "unknown field `{field}`, expected one of `name`, `modelProvider`, `modelBaseURL`, `modelNaming`, `agents`, `defaultAgent`, `sessionModel`, `models`"
                 )));
             }
         }
+        let adapter = match object.get("name") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(name)) if ADAPTER_NAMES.contains(&name.as_str()) => {
+                Some(name.clone())
+            }
+            Some(_) => {
+                return Err(invalid(format!(
+                    "`name` must be one of `{}`",
+                    ADAPTER_NAMES.join("`, `")
+                )));
+            }
+        };
         let optional_text = |field| match object.get(field) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
@@ -106,6 +126,7 @@ impl Harness {
         models.sort();
         models.dedup();
         let report = Self {
+            name: adapter,
             model_provider: optional_text("modelProvider")?,
             model_base_url: optional_text("modelBaseURL")?.and_then(|base| normalize_base(&base)),
             model_naming,
@@ -138,6 +159,9 @@ impl Harness {
             ModelNaming::Gateway => "gateway",
         };
         let mut value = json!({"modelNaming":naming,"agents":self.agents});
+        if let Some(name) = &self.name {
+            value["name"] = json!(name);
+        }
         if let Some(provider) = &self.model_provider {
             value["modelProvider"] = json!(provider);
         }
@@ -299,12 +323,18 @@ pub fn harness_dispatch(
             harness.default_agent.as_deref()
         }
     });
+    // A report with no agents comes from a harness without subagents, such as Pi: the agent
+    // acts as the role itself, so the entry names no repair.
+    let no_agents = harness.is_some_and(|harness| harness.agents.is_empty());
+    let act_yourself = format!("No repair is needed. Act as the {role} yourself with this brief.");
     if agent.is_none() {
         let (reason, next) = if harness.is_none() {
             (
                 "The adapter did not report harness agents.",
                 "Update the adapter to report harness agents, then call next.",
             )
+        } else if no_agents {
+            ("The harness runs no subagents.", act_yourself.as_str())
         } else {
             (
                 "The harness has no agent for this role or default agent.",
@@ -320,7 +350,7 @@ pub fn harness_dispatch(
     };
     let mut dispatch = json!({"role":role,"gatewayModel":gateway_model,"model":model,"agent":agent,
         "effort":effort,"brief":brief,"unmapped":if unmapped.is_empty() { None } else { Some(unmapped) }});
-    if harness.is_none() {
+    if harness.is_none() || no_agents {
         dispatch["selfDispatch"] = json!(self_dispatch_note(role));
     }
     dispatch
@@ -341,6 +371,20 @@ mod tests {
             Harness::parse(&json!({"modelNaming":"gateway","agents":["planner"]})).unwrap();
         let some = harness_dispatch(Some(&harness), "planner", None, None, "Plan.");
         assert!(some.get("selfDispatch").is_none(), "{some}");
+        // A harness without subagents reports no agents: the agent acts as the role itself.
+        let pi = Harness::parse(&json!({"name":"pi","modelNaming":"provider-prefix","agents":[]}))
+            .unwrap();
+        let own = harness_dispatch(Some(&pi), "planner", None, None, "Plan.");
+        assert_eq!(own["selfDispatch"], none["selfDispatch"], "{own}");
+        let agent = &own["unmapped"].as_array().unwrap()[1];
+        assert_eq!(agent["field"], "agent", "{own}");
+        assert_eq!(agent["reason"], "The harness runs no subagents.");
+        assert!(
+            agent["next"]
+                .as_str()
+                .unwrap()
+                .starts_with("No repair is needed.")
+        );
     }
 
     #[test]
@@ -439,5 +483,33 @@ mod tests {
         }
         let report = json!({"modelNaming":"gateway","agents":["a"],"sessionModel":7});
         assert!(Harness::parse(&report).is_err());
+    }
+
+    #[test]
+    fn the_adapter_name_is_kept_and_an_unknown_name_is_refused() {
+        // (name in the report, name kept, or None when the report is refused)
+        for (name, kept) in [
+            (json!("pi"), Some(Some("pi"))),
+            (json!("opencode"), Some(Some("opencode"))),
+            (Value::Null, Some(None)),
+            (json!("claude-code"), None),
+            (json!("Pi"), None),
+            (json!(""), None),
+            (json!(7), None),
+        ] {
+            let report = json!({"name":name,"modelNaming":"provider-prefix","agents":[]});
+            match (Harness::parse(&report), kept) {
+                (Ok(harness), Some(kept)) => {
+                    assert_eq!(harness.name.as_deref(), kept, "{name}");
+                    assert_eq!(
+                        harness.to_value().get("name"),
+                        kept.map(|n| json!(n)).as_ref()
+                    );
+                    assert_eq!(Harness::parse(&harness.to_value()).unwrap(), harness);
+                }
+                (Err(message), None) => assert!(message.contains("`name`"), "{message}"),
+                (result, kept) => panic!("{name}: {result:?}, expected {kept:?}"),
+            }
+        }
     }
 }

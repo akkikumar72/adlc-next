@@ -169,6 +169,8 @@ fn message_skip(row: &Row) -> Option<String> {
     let n = row.n;
     if row.harness == Some(crate::claude_code::HARNESS) {
         Some(format!("#{n} runs in Claude Code"))
+    } else if row.harness == Some(super::pi::HARNESS) {
+        Some(format!("#{n} runs in Pi"))
     } else if row.status != RunStatus::Open || row.state == State::Starting {
         Some(format!("#{n} is not open"))
     } else if row.state == State::Waiting {

@@ -26,6 +26,7 @@ mod gate_cli;
 mod init;
 mod opencode_adapter;
 mod opencode_lifecycle;
+mod pi_adapter;
 mod planning_conformance;
 mod repo_config;
 mod settings;

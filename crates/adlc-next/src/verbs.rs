@@ -110,7 +110,7 @@ const fn before_text(flag: Flag) -> Flag {
 
 /// The hidden verb that the shell scripts call on Tab.
 /// The harness names that `setup` and `disable` take.
-const HARNESSES: Values = Values::Fixed(&["claude-code", "opencode"]);
+const HARNESSES: Values = Values::Fixed(&["claude-code", "opencode", "pi"]);
 
 pub const COMPLETE_VERB: &str = "__complete";
 
@@ -560,10 +560,10 @@ pub const VERBS: &[Verb] = &[
         name: "setup",
         aliases: &[],
         flags: &[flag("--project"), flag("--detect")],
-        args: &[HARNESSES, HARNESSES],
-        help: "  setup                   connect adlc-next to the agent harnesses it finds (OpenCode, Claude Code);
+        args: &[HARNESSES, HARNESSES, HARNESSES],
+        help: "  setup                   connect adlc-next to the agent harnesses it finds (OpenCode, Claude Code, Pi);
                           in a terminal it asks for each one. To set up a repository, use init
-  setup claude-code|opencode  set up the named harnesses only
+  setup claude-code|opencode|pi  set up the named harnesses only
   setup --project         also add the Claude Code hooks to this repository's .claude/settings.json
                           and the MCP server to its .mcp.json
   setup --detect          print the harnesses it finds and their state as JSON; change nothing",
@@ -572,8 +572,8 @@ pub const VERBS: &[Verb] = &[
         name: "disable",
         aliases: &[],
         flags: &[],
-        args: &[HARNESSES, HARNESSES],
-        help: "  disable [claude-code|opencode]  remove the adapters of the harnesses that are set up, or of the named
+        args: &[HARNESSES, HARNESSES, HARNESSES],
+        help: "  disable [claude-code|opencode|pi]  remove the adapters of the harnesses that are set up, or of the named
                           ones, and keep them off until setup",
     },
     Verb {

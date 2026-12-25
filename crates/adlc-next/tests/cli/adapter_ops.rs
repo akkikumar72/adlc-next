@@ -3154,6 +3154,38 @@ fn harness_report_maps_start_and_is_replaced_on_next() {
 }
 
 #[test]
+fn the_harness_report_names_the_harness_that_the_run_records() {
+    // (harness report at start, harness name in the run state)
+    for (harness, recorded) in [
+        (None, Value::Null),
+        (
+            Some(json!({"modelNaming":"gateway","agents":[]})),
+            json!("opencode"),
+        ),
+        (
+            Some(json!({"name":"opencode","modelNaming":"gateway","agents":[]})),
+            json!("opencode"),
+        ),
+        (
+            Some(
+                json!({"name":"pi","modelNaming":"provider-prefix","agents":[],"sessionModel":"synthetic/model-1"}),
+            ),
+            json!("pi"),
+        ),
+    ] {
+        let (repo, e) = engine();
+        let mut request = json!({"request":"Synthetic change"});
+        if let Some(harness) = &harness {
+            request["harness"] = harness.clone();
+        }
+        let r = ask(&e, "s-1", "start", request);
+        assert_eq!(r["ok"], true, "{r}");
+        let saved = undo_state(&repo, &r["run"]);
+        assert_eq!(saved["harness_name"], recorded, "{harness:?}");
+    }
+}
+
+#[test]
 fn bad_harness_reports_refuse_without_changing_state() {
     for harness in [
         json!(null),
@@ -3163,6 +3195,7 @@ fn bad_harness_reports_refuse_without_changing_state() {
         json!({"modelNaming":"gateway","agents":["general"],"defaultAgent":"missing"}),
         json!({"modelNaming":"provider-prefix","modelProvider":" ","agents":[]}),
         json!({"modelNaming":"gateway","agents":[],"typo":true}),
+        json!({"name":"claude-code","modelNaming":"gateway","agents":[]}),
     ] {
         let (repo, e) = engine();
         let refused = ask(

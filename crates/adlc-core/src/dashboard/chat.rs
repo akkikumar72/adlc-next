@@ -3,6 +3,7 @@
 //!
 //! - OpenCode messages come from the OpenCode server ([`super::opencode`]).
 //! - Claude Code messages come from the session's transcript.
+//! - Pi messages come from the session file ([`super::pi`]).
 use serde_json::Value;
 use std::path::Path;
 
@@ -56,7 +57,7 @@ pub fn clean(text: &str) -> String {
 
 /// Keep the messages that the Chat section shows: the owner's messages other than the
 /// request, and the agent messages with text. At most [`MOST`], oldest first.
-fn finish(mut messages: Vec<Message>, request: &str) -> Chat {
+pub(crate) fn finish(mut messages: Vec<Message>, request: &str) -> Chat {
     let request = clean(request);
     messages.retain(|message| {
         let echo = message.speaker == Speaker::You && message.text == request;

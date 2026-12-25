@@ -821,7 +821,7 @@ impl Engine {
             }
             Some(_) => {
                 return Err(bad_request(
-                    "`harness` must be `opencode` or `claude-code`.",
+                    "`harness` must be `opencode`, `claude-code` or `pi`.",
                     "Name the harness that sent the call, or leave `harness` out for opencode.",
                 ));
             }

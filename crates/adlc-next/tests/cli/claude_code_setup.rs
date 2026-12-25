@@ -62,6 +62,10 @@ impl Bed {
     fn claude(&self) -> PathBuf {
         self.home.join(".claude")
     }
+
+    fn pi(&self) -> PathBuf {
+        self.home.join(".pi/agent")
+    }
 }
 
 impl Bed {
@@ -96,11 +100,18 @@ fn setup_with_names_sets_up_only_those_harnesses_and_records_them() {
         .unwrap()
         .into_string()
         .unwrap();
-    // (harnesses named, Claude Code set up, OpenCode set up)
-    for (args, claude, opencode) in [
-        (&["setup", "claude-code"][..], true, false),
-        (&["setup", "opencode"], false, true),
-        (&["setup", "opencode", "claude-code"], true, true),
+    // (harnesses named, Claude Code set up, OpenCode set up, Pi set up)
+    for (args, claude, opencode, pi) in [
+        (&["setup", "claude-code"][..], true, false, false),
+        (&["setup", "opencode"], false, true, false),
+        (&["setup", "opencode", "claude-code"], true, true, false),
+        (&["setup", "pi"], false, false, true),
+        (
+            &["setup", "pi", "opencode", "claude-code"],
+            true,
+            true,
+            true,
+        ),
     ] {
         let bed = Bed::new("setup-named");
         // The binary under test is a Cargo build, so setup changes no shell startup file, even
@@ -122,10 +133,16 @@ fn setup_with_names_sets_up_only_those_harnesses_and_records_them() {
             opencode,
             "{args:?}: {text}"
         );
+        assert_eq!(
+            bed.pi().join("extensions/adlc-next/index.ts").is_file(),
+            pi,
+            "{args:?}: {text}"
+        );
         assert_eq!(text.contains("Restart Claude Code"), claude, "{text}");
         assert_eq!(text.contains("Restart OpenCode"), opencode, "{text}");
+        assert_eq!(text.contains("/reload in Pi"), pi, "{text}");
         let mut expected = serde_json::Map::new();
-        for (on, name) in [(claude, "claude-code"), (opencode, "opencode")] {
+        for (on, name) in [(claude, "claude-code"), (opencode, "opencode"), (pi, "pi")] {
             if on {
                 expected.insert(name.into(), Value::from("on"));
             }
@@ -140,19 +157,50 @@ fn setup_with_names_sets_up_only_those_harnesses_and_records_them() {
             let again = Bed::text(&bed.run(&["setup", "claude-code"], &[]));
             assert!(!again.contains("Restart Claude Code"), "{again}");
         }
+        if pi {
+            assert_eq!(
+                fs::read_to_string(bed.pi().join("extensions/adlc-next/index.ts")).unwrap(),
+                adlc_core::pi_install::EXTENSION
+            );
+            let pin: String = serde_json::from_slice(
+                &fs::read(bed.pi().join("extensions/adlc-next/binary.json")).unwrap(),
+            )
+            .unwrap();
+            assert!(Path::new(&pin).is_absolute(), "{pin}");
+            for skill in [
+                "skills/adlc-next-report-issue/SKILL.md",
+                "skills/adlc-next-user-config/SKILL.md",
+                "skills/adlc-pr-artifact/SKILL.md",
+            ] {
+                assert!(bed.pi().join(skill).is_file(), "{skill}");
+            }
+            assert!(bed.home.join(".agents/skills/adlc-next/SKILL.md").is_file());
+            // A second run changes nothing.
+            let again = Bed::text(&bed.run(&["setup", "pi"], &[]));
+            assert!(again.contains("pi-adapter: up to date"), "{again}");
+            assert!(!again.contains("/reload in Pi"), "{again}");
+        }
     }
 }
 
 #[test]
 fn bare_setup_without_a_terminal_sets_up_the_harnesses_it_finds() {
-    // (Claude Code folder exists, OpenCode folder exists, harnesses set up)
-    for (claude, opencode) in [(true, false), (false, true), (true, true)] {
+    // (Claude Code folder exists, OpenCode folder exists, Pi agent folder exists)
+    for (claude, opencode, pi) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
         let bed = Bed::new("setup-detect");
         if claude {
             fs::create_dir_all(bed.claude()).unwrap();
         }
         if opencode {
             fs::create_dir_all(bed.opencode()).unwrap();
+        }
+        if pi {
+            fs::create_dir_all(bed.pi()).unwrap();
         }
         let path = bed.bare_path();
         let detect = bed.run(&["setup", "--detect"], &[("PATH", path.as_str())]);
@@ -166,6 +214,9 @@ fn bare_setup_without_a_terminal_sets_up_the_harnesses_it_finds() {
         }
         if opencode {
             names.push("opencode");
+        }
+        if pi {
+            names.push("pi");
         }
         assert_eq!(found["found"], serde_json::json!(names), "{found}");
         assert!(!bed.claude().join("adlc-next").exists());
@@ -184,14 +235,71 @@ fn bare_setup_without_a_terminal_sets_up_the_harnesses_it_finds() {
             opencode,
             "{text}"
         );
+        assert_eq!(
+            bed.pi().join("extensions/adlc-next/index.ts").is_file(),
+            pi,
+            "{text}"
+        );
     }
     // With nothing found, bare setup says how to name a harness, and writes nothing.
     let bed = Bed::new("setup-detect-none");
     let path = bed.bare_path();
     let output = bed.run(&["setup"], &[("PATH", path.as_str())]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(Bed::text(&output).contains("adlc-next setup claude-code|opencode"));
-    assert!(!bed.claude().exists() && !bed.opencode().exists());
+    assert!(Bed::text(&output).contains("adlc-next setup claude-code|opencode|pi"));
+    assert!(!bed.claude().exists() && !bed.opencode().exists() && !bed.pi().exists());
+}
+
+#[test]
+fn pi_disable_and_uninstall_remove_only_what_setup_added() {
+    let bed = Bed::new("setup-pi-lifecycle");
+    assert!(bed.run(&["setup", "pi", "opencode"], &[]).status.success());
+    // The person's own extension, skill and settings stay through every step.
+    let own = [
+        bed.pi().join("extensions/own.ts"),
+        bed.pi().join("skills/own/SKILL.md"),
+        bed.pi().join("settings.json"),
+    ];
+    for file in &own {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "the person's own file").unwrap();
+    }
+    // Doctor puts this core's extension back over an older one.
+    let extension = bed.pi().join("extensions/adlc-next/index.ts");
+    fs::write(&extension, "// an older extension").unwrap();
+    let text = doctor(&bed, &[]);
+    assert!(text.contains("pi-adapter: updated"), "{text}");
+    assert_eq!(
+        fs::read_to_string(&extension).unwrap(),
+        adlc_core::pi_install::EXTENSION
+    );
+    assert!(doctor(&bed, &[]).contains("pi-adapter: up to date"));
+
+    // OpenCode stays set up, so the shared adlc-next skill stays.
+    let shared = bed.home.join(".agents/skills/adlc-next/SKILL.md");
+    let output = bed.run(&["disable", "pi"], &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        bed.record(),
+        serde_json::json!({"opencode": "on", "pi": "off"})
+    );
+    assert!(!bed.pi().join("extensions/adlc-next").exists());
+    assert!(!bed.pi().join("skills/adlc-next-user-config").exists());
+    assert!(shared.is_file());
+    assert!(!doctor(&bed, &[]).contains("pi-adapter:"));
+    assert!(!extension.exists());
+    for file in &own {
+        assert!(file.is_file(), "{}", file.display());
+    }
+
+    assert!(bed.run(&["setup", "pi"], &[]).status.success());
+    let output = bed.run(&["uninstall"], &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(bed.record(), Value::Null);
+    assert!(!extension.exists() && !shared.exists());
+    for file in &own {
+        assert!(file.is_file(), "{}", file.display());
+    }
 }
 
 #[test]
@@ -327,6 +435,10 @@ fn doctor_names_the_harness_in_use() {
     for (env, line) in [
         (&[][..], "harness: none detected"),
         (&[("OPENCODE", "1")], "harness: opencode (OPENCODE is set)"),
+        (
+            &[("PI_SESSION_ID", "s-1")],
+            "harness: pi (PI_SESSION_ID is set)",
+        ),
         (
             &[("CLAUDECODE", "1")],
             "harness: claude-code (CLAUDECODE is set)",

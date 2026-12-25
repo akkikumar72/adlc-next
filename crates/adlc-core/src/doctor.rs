@@ -898,16 +898,21 @@ fn github_line(env: &impl Fn(&str) -> Option<String>, access: &GitHubAccess) -> 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HarnessInUse {
     ClaudeCode,
+    Pi,
     OpenChamber,
     OpenCode,
     None,
 }
+
+/// The variable that Pi's `bash` tool sets in the shell of each call.
+pub const PI_SESSION_ENV: &str = "PI_SESSION_ID";
 
 impl HarnessInUse {
     /// The app that a fix names: the app that starts the agent.
     pub fn app(self) -> &'static str {
         match self {
             Self::ClaudeCode => "Claude Code",
+            Self::Pi => "Pi",
             Self::OpenChamber | Self::OpenCode | Self::None => "OpenCode",
         }
     }
@@ -916,9 +921,12 @@ impl HarnessInUse {
     pub fn line(self) -> String {
         match self {
             Self::ClaudeCode => "harness: claude-code (CLAUDECODE is set)".into(),
+            Self::Pi => format!("harness: pi ({PI_SESSION_ENV} is set)"),
             Self::OpenChamber => "harness: openchamber (OPENCHAMBER_RUNTIME is set)".into(),
             Self::OpenCode => "harness: opencode (OPENCODE is set)".into(),
-            Self::None => "harness: none detected (no CLAUDECODE, OPENCODE or OPENCHAMBER_RUNTIME in this shell)".into(),
+            Self::None => format!(
+                "harness: none detected (no CLAUDECODE, {PI_SESSION_ENV}, OPENCODE or OPENCHAMBER_RUNTIME in this shell)"
+            ),
         }
     }
 }
@@ -927,6 +935,8 @@ pub fn harness_in_use(env: impl Fn(&str) -> Option<String>) -> HarnessInUse {
     let present = |name: &str| env(name).is_some_and(|value| !value.is_empty());
     if crate::claude_code::inside_claude_code(&|name| env(name)) {
         HarnessInUse::ClaudeCode
+    } else if present(PI_SESSION_ENV) {
+        HarnessInUse::Pi
     } else if present("OPENCHAMBER_RUNTIME") {
         HarnessInUse::OpenChamber
     } else if present("OPENCODE") {
@@ -1342,7 +1352,7 @@ pub fn opencode_reads_dir(env: impl Fn(&str) -> Option<OsString>) -> Option<Path
     })
 }
 
-fn safe_config(path: &Path) -> bool {
+pub(crate) fn safe_config(path: &Path) -> bool {
     path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
 }
 
@@ -1598,7 +1608,7 @@ fn install_report_skill(target: &Path) -> io::Result<PluginState> {
 }
 
 /// Writes the skill file `content` at `target` unless it already holds it.
-fn install_skill_file(target: &Path, content: &str) -> io::Result<PluginState> {
+pub(crate) fn install_skill_file(target: &Path, content: &str) -> io::Result<PluginState> {
     if !safe_config(target) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, CONFIG_ACTION));
     }
@@ -1912,7 +1922,7 @@ fn clear_integration_links(config: &Path) -> io::Result<()> {
     check_integration_paths_with(config, LinkAction::Remove)
 }
 
-fn agents_skill_file() -> io::Result<PathBuf> {
+pub(crate) fn agents_skill_file() -> io::Result<PathBuf> {
     let home = std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .or_else(|| std::env::var_os("USERPROFILE").filter(|home| !home.is_empty()))
@@ -1938,7 +1948,7 @@ fn check_agents_skill_path(links: LinkAction) -> io::Result<()> {
     check_managed_path(&file, ManagedKind::File, links)
 }
 
-fn remove_skill_file(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_skill_file(path: &Path) -> io::Result<()> {
     remove_if_present(path)?;
     if let Some(folder) = path.parent() {
         match std::fs::remove_dir(folder) {
@@ -1959,7 +1969,7 @@ fn remove_skill_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn remove_if_present(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -2064,16 +2074,20 @@ pub(crate) fn setup_opencode(config: &Path, pin: &Path, out: &mut impl Write) ->
     Ok(())
 }
 
-/// `disable` and `uninstall` for OpenCode: removes the plugin and the skills.
-pub(crate) fn remove_opencode(config: &Path) -> io::Result<bool> {
+/// `disable` and `uninstall` for OpenCode: removes the plugin and the skills. With
+/// `keep_shared_skill`, the `adlc-next` skill in the shared agent skills folder stays, because
+/// another harness that stays set up reads it there.
+pub(crate) fn remove_opencode(config: &Path, keep_shared_skill: bool) -> io::Result<bool> {
     check_integration_paths(config)?;
     let agents = agents_skill_file()?;
     let present = INTEGRATION_FILES
         .iter()
         .any(|name| config.join(name).exists())
-        || agents.exists();
+        || (!keep_shared_skill && agents.exists());
     remove_integration(config)?;
-    remove_skill_file(&agents)?;
+    if !keep_shared_skill {
+        remove_skill_file(&agents)?;
+    }
     remove_if_present(&config.join("adlc-next.disabled"))?;
     Ok(present)
 }
@@ -2140,7 +2154,26 @@ fn checks(out: &mut impl Write, runs: Runs) -> io::Result<()> {
             target.dir.join("adlc-next").display()
         )?;
     }
-    current &= [opencode_state, claude_state].contains(&crate::harness_setup::State::On);
+    let pi_state = states.get(crate::harness_setup::Harness::Pi);
+    if pi_state == crate::harness_setup::State::On
+        && let Ok(dir) = crate::pi_install::target()
+    {
+        // The extension, the skills and the pin follow this core.
+        let mut quiet = Vec::new();
+        let changed = crate::pi_install::refresh(&dir, pin, &mut quiet)?;
+        current &= !changed;
+        writeln!(
+            out,
+            "pi-adapter: {} ({})",
+            if changed {
+                "updated; run /reload in Pi, or start a new Pi session, to load it"
+            } else {
+                "up to date"
+            },
+            dir.join("extensions/adlc-next").display()
+        )?;
+    }
+    current &= [opencode_state, claude_state, pi_state].contains(&crate::harness_setup::State::On);
     if let Some(reads) = opencode_reads_dir(|name| std::env::var_os(name))
         && reads != config
     {

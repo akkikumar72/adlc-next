@@ -6,6 +6,7 @@ pub mod export;
 pub mod keys;
 pub mod live;
 pub mod opencode;
+pub mod pi;
 pub mod render;
 pub mod repos;
 pub mod starting;
@@ -177,7 +178,7 @@ pub struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mutant_leftover: Option<Value>,
     pub handover: Option<String>,
-    /// The harness that started the run: `claude-code` or `opencode`. A run file from an
+    /// The harness that started the run: `claude-code`, `opencode` or `pi`. A run file from an
     /// older core names none, so a run with no session-start record counts as OpenCode.
     pub harness: Option<&'static str>,
     pub session: Session,
@@ -235,11 +236,11 @@ pub struct Session {
     pub open: String,
     pub gone: Option<bool>,
     pub busy: Option<bool>,
-    /// The session name. Claude Code sessions only: the live view gets OpenCode names from
-    /// the OpenCode server.
+    /// The session name. Claude Code and Pi sessions only: the live view gets OpenCode names
+    /// from the OpenCode server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The input, cache and output tokens of the session. Claude Code sessions only.
+    /// The input, cache and output tokens of the session. Claude Code and Pi sessions only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
     /// The other OpenCode sessions that work for the run: the sessions between the open
@@ -724,12 +725,14 @@ pub(crate) fn row(
         Some(_) => false,
         None => crate::claude_code::started_by_claude_code(&repo.common_dir, &st.session),
     };
+    // Pi runs one session per run: it has no subagent sessions for the dashboard to follow.
+    let pi = st.harness_name.as_deref() == Some(pi::HARNESS);
     let mut session = Session {
         holder: st.session.clone(),
         open: open_session.clone(),
         ..Session::default()
     };
-    if !claude {
+    if !claude && !pi {
         let children = crate::dispatch_state::snapshot(dir)
             .and_then(|record| record.child)
             .into_iter()
@@ -755,16 +758,32 @@ pub(crate) fn row(
             session.tokens = info.summary.tokens;
         }
     }
+    if pi
+        && follow_sessions
+        && let Some(cwd) = folder.as_ref()
+    {
+        let info = pi::load(&|name| std::env::var_os(name), cwd, &open_session);
+        session.gone = info.gone;
+        session.title = info.title;
+        session.tokens = info.tokens;
+    }
     // A Claude Code cloud session runs in a container that this computer cannot open.
     let open = folder
         .as_ref()
         .filter(|_| !open_session.is_empty() && !remote)
         .filter(|_| !claude || claude_code::plain(&open_session))
+        .filter(|_| !pi || pi::plain(&open_session))
         .map(|cwd| Open {
             command: if claude {
                 vec![
                     claude_code::PROGRAM.into(),
                     claude_code::RESUME_FLAG.into(),
+                    open_session.clone(),
+                ]
+            } else if pi {
+                vec![
+                    pi::PROGRAM.into(),
+                    pi::RESUME_FLAG.into(),
                     open_session.clone(),
                 ]
             } else {
@@ -821,6 +840,8 @@ pub(crate) fn row(
         mutant_leftover: crate::mutant_leftover::status_in(worktrees, st, dir),
         harness: Some(if claude {
             crate::claude_code::HARNESS
+        } else if pi {
+            pi::HARNESS
         } else {
             "opencode"
         }),

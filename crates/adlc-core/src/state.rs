@@ -864,8 +864,8 @@ pub struct RunState {
     pub capabilities: BTreeMap<String, bool>,
     #[serde(default)]
     pub harness: Option<Value>,
-    /// The harness that started the run: `claude-code` or `opencode`. Older run files have
-    /// none, and the dashboard treats those as OpenCode runs.
+    /// The harness that started the run: `claude-code`, `opencode` or `pi`. Older run files
+    /// have none, and the dashboard treats those as OpenCode runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness_name: Option<String>,
     /// Nudges sent, by step id. Older run files have none.

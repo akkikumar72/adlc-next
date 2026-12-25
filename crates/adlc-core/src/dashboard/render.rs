@@ -455,6 +455,7 @@ fn harness_label(harness: Option<&str>) -> Option<(&'static str, &'static str)> 
     match harness {
         Some(crate::claude_code::HARNESS) => Some(("Claude", "35")),
         Some("opencode") => Some(("OpenCode", "36")),
+        Some(super::pi::HARNESS) => Some(("Pi", "33")),
         _ => None,
     }
 }
