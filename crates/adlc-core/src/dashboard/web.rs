@@ -1,0 +1,1183 @@
+//! The web view of the dashboard: a small HTTP server on the loopback address and one page.
+//!
+//! - The server listens on `127.0.0.1` only. It accepts a request only when its `Host` header
+//!   names that address, and a `POST` only when its `Origin` header does too.
+//! - Each start makes a session token, which stays in memory. The browser gets a one-time code
+//!   in the address it opens, and the page swaps that code for the token. Every API call then
+//!   sends the token in an `Authorization` header.
+//! - The page only draws what the snapshot says. The core decides which actions apply.
+use super::{Row, State, actions, export, opencode, web_chat};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const INDEX: &str = include_str!("web/index.html");
+const APP_JS: &str = include_str!("web/app.js");
+const APP_CSS: &str = include_str!("web/app.css");
+
+/// How often the server collects the runs again.
+const REFRESH: Duration = Duration::from_secs(2);
+/// The biggest request head and body that the server reads.
+const MAX_HEAD: usize = 32 * 1024;
+const MAX_BODY: usize = 256 * 1024;
+/// The biggest logo file that the server sends.
+const MAX_LOGO: u64 = 256 * 1024;
+
+pub struct Options {
+    pub cwd: PathBuf,
+    pub list: Option<PathBuf>,
+    pub all: bool,
+    /// The port to listen on. Zero picks a free port.
+    pub port: u16,
+    /// Open the browser at start.
+    pub open_browser: bool,
+    pub eval: Option<crate::eval::EvalMode>,
+}
+
+struct Live {
+    all: bool,
+    version: u64,
+    snapshot: Value,
+    rows: Vec<Row>,
+    known: BTreeMap<String, opencode::Info>,
+    refresh: bool,
+}
+
+struct Shared {
+    token: String,
+    codes: Mutex<Vec<String>>,
+    port: u16,
+    options: Options,
+    live: Mutex<Live>,
+    changed: Condvar,
+    /// A folder to read the page files from on each request, for work on the page itself.
+    assets: Option<PathBuf>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_millis().min(u64::MAX as u128) as u64)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn secret() -> io::Result<String> {
+    Ok(hex(&crate::forward::random()?))
+}
+
+/// Compare two secrets in time that does not depend on where they differ.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// Start the server, open the browser and serve until the process ends.
+pub fn run(options: Options) -> io::Result<()> {
+    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, options.port)))
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Cannot listen on 127.0.0.1:{}: {error}. Choose another port with --port, or leave it out to pick a free one.",
+                    options.port
+                ),
+            )
+        })?;
+    let port = listener.local_addr()?.port();
+    let open_browser = options.open_browser;
+    let shared = Arc::new(Shared {
+        token: secret()?,
+        codes: Mutex::new(Vec::new()),
+        port,
+        live: Mutex::new(Live {
+            all: options.all,
+            version: 0,
+            snapshot: json!({"ok": false}),
+            rows: Vec::new(),
+            known: BTreeMap::new(),
+            refresh: true,
+        }),
+        options,
+        changed: Condvar::new(),
+        assets: std::env::var_os("ADLC_DASHBOARD_ASSETS")
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir()),
+    });
+    {
+        let shared = Arc::clone(&shared);
+        thread::Builder::new()
+            .name("dashboard-web-collect".into())
+            .spawn(move || collector(&shared))?;
+    }
+    {
+        let shared = Arc::clone(&shared);
+        thread::Builder::new()
+            .name("dashboard-web-accept".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let shared = Arc::clone(&shared);
+                    let _ = thread::Builder::new()
+                        .name("dashboard-web-request".into())
+                        .spawn(move || {
+                            let _ = handle(stream, &shared);
+                        });
+                }
+            })?;
+    }
+    println!("ADLC dashboard: http://127.0.0.1:{port}/");
+    if shared.assets.is_some() {
+        println!("Serving the page files from ADLC_DASHBOARD_ASSETS.");
+    }
+    let link = new_link(&shared)?;
+    if open_browser && open_url(&link) {
+        println!("Opened the dashboard in your browser.");
+    } else {
+        println!("Open this link in your browser: {link}");
+    }
+    println!("Type o and Enter for a new link, q and Enter to stop. Ctrl-C stops too.");
+    let stdin = io::stdin();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) | Err(_) => loop {
+                // No input to read: serve until the process ends.
+                thread::park();
+            },
+            Ok(_) => match line.trim() {
+                "q" | "quit" => return Ok(()),
+                "o" | "open" => {
+                    let link = new_link(&shared)?;
+                    if !(open_browser && open_url(&link)) {
+                        println!("Open this link in your browser: {link}");
+                    }
+                }
+                _ => println!("Type o and Enter for a new link, q and Enter to stop."),
+            },
+        }
+    }
+}
+
+/// A link with a new one-time code.
+fn new_link(shared: &Shared) -> io::Result<String> {
+    let code = secret()?;
+    let mut codes = lock(&shared.codes);
+    // Only the newest few codes stay valid.
+    codes.push(code.clone());
+    let extra = codes.len().saturating_sub(4);
+    codes.drain(..extra);
+    Ok(format!("http://127.0.0.1:{}/#code={code}", shared.port))
+}
+
+fn open_url(url: &str) -> bool {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    } else if cfg!(windows) {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]).arg(url);
+        command
+    } else {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn collector(shared: &Shared) {
+    loop {
+        let all = lock(&shared.live).all;
+        let at = now();
+        let collected =
+            super::collect(&shared.options.cwd, shared.options.list.as_deref(), all, at);
+        let mut known = lock(&shared.live).known.clone();
+        let snapshot = match collected {
+            Ok(mut view) => {
+                // With nothing to show, the page shows the newest older runs instead.
+                let mut recent = if !all && view.runs.is_empty() {
+                    recent_runs(shared, at)
+                } else {
+                    Vec::new()
+                };
+                let both: Vec<Row> = view.runs.iter().chain(&recent).cloned().collect();
+                let ids = opencode::session_ids(&both);
+                let watched = opencode::watched_ids(&both, &ids);
+                match opencode::load(&ids, &watched) {
+                    Some(infos) => known.extend(infos),
+                    None => known.clear(),
+                }
+                opencode::apply(&mut view.runs, &known);
+                opencode::apply(&mut recent, &known);
+                let value = snapshot_json(&view, &recent, &known, all, &shared.options.cwd);
+                let rows = view.runs.into_iter().chain(recent).collect();
+                Some((value, rows))
+            }
+            Err(error) => {
+                let mut live = lock(&shared.live);
+                live.snapshot["warnings"] = json!([{
+                    "code": error.code,
+                    "message": error.message,
+                    "next": error.next,
+                }]);
+                None
+            }
+        };
+        let mut live = lock(&shared.live);
+        live.known = known;
+        if let Some((value, rows)) = snapshot
+            && live.all == all
+        {
+            live.snapshot = value;
+            live.rows = rows;
+            live.version += 1;
+            shared.changed.notify_all();
+        }
+        live.refresh = false;
+        let (mut live, _) = shared
+            .changed
+            .wait_timeout_while(live, REFRESH, |live| !live.refresh)
+            .unwrap_or_else(|error| error.into_inner());
+        live.refresh = false;
+    }
+}
+
+/// How many older runs the page shows when no run is recent.
+const RECENT: usize = 3;
+
+/// The newest runs that the snapshot hides as older, newest first.
+fn recent_runs(shared: &Shared, at: u64) -> Vec<Row> {
+    let Ok(view) = super::collect(
+        &shared.options.cwd,
+        shared.options.list.as_deref(),
+        true,
+        at,
+    ) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<Row> = view
+        .runs
+        .into_iter()
+        .filter(|row| row.placeholder.is_none())
+        .collect();
+    let when = |row: &Row| {
+        row.times
+            .finished
+            .or(row.times.stopped)
+            .unwrap_or(row.times.last_event)
+    };
+    rows.sort_by_key(|row| std::cmp::Reverse(when(row)));
+    rows.truncate(RECENT);
+    rows
+}
+
+fn refresh_soon(shared: &Shared) {
+    lock(&shared.live).refresh = true;
+    shared.changed.notify_all();
+}
+
+/// The marker, the label and the group of the page for a state.
+fn marker(state: State) -> (&'static str, &'static str) {
+    match state {
+        State::Waiting => ("ask", "Needs you"),
+        State::Failed => ("fail", "Failed"),
+        State::Stalled => ("fail", "Stalled"),
+        State::Starting => ("work", "Starting"),
+        State::Working => ("work", "Working"),
+        State::Idle => ("idle", "Quiet"),
+        State::Stopped => ("stop", "Stopped"),
+        State::Done => ("done", "Done"),
+        State::Abandoned => ("stop", "Abandoned"),
+    }
+}
+
+/// Why `m` cannot send to `row`, or `None` when it can.
+fn message_skip(row: &Row) -> Option<String> {
+    let n = row.n;
+    if row.harness == Some(crate::claude_code::HARNESS) {
+        Some(format!("#{n} runs in Claude Code"))
+    } else if row.status != crate::state::RunStatus::Open || row.state == State::Starting {
+        Some(format!("#{n} is not open"))
+    } else if row.session.gone == Some(true) || !opencode::plain_id(&row.session.open) {
+        Some(format!("#{n} has no session to reach"))
+    } else {
+        None
+    }
+}
+
+/// Whether OpenCode Desktop is installed. From version 2.4.4 it opens `opencode://session/<id>`.
+fn opencode_app_installed() -> bool {
+    cfg!(target_os = "macos")
+        && (Path::new("/Applications/OpenCode.app").exists()
+            || export::home().is_some_and(|home| home.join("Applications/OpenCode.app").exists()))
+}
+
+fn openchamber_installed() -> bool {
+    if std::env::var_os("OPENCHAMBER_RUNTIME").is_some_and(|value| !value.is_empty()) {
+        return true;
+    }
+    cfg!(target_os = "macos")
+        && (Path::new("/Applications/OpenChamber.app").exists()
+            || export::home()
+                .is_some_and(|home| home.join("Applications/OpenChamber.app").exists()))
+}
+
+/// The task name of an ADLC session title, without the state and phase that come first, such as
+/// `Export rows` of `⏳ #242 · P4 Build · Waiting for your answer · Export rows`.
+fn title_name(title: &str) -> String {
+    title
+        .rsplit(" · ")
+        .next()
+        .unwrap_or(title)
+        .trim()
+        .to_owned()
+}
+
+/// The desktop apps that can open a session from a link.
+#[derive(Clone, Copy)]
+struct Apps {
+    openchamber: bool,
+    opencode: bool,
+}
+
+fn run_json(
+    row: &Row,
+    titles: &BTreeMap<String, String>,
+    used_in_openchamber: bool,
+    now: u64,
+    apps: Apps,
+) -> Value {
+    let mut value = serde_json::to_value(row).unwrap_or(Value::Null);
+    let (mark, label) = marker(row.state);
+    let title = row
+        .session
+        .title
+        .clone()
+        .or_else(|| titles.get(&row.session.open).cloned())
+        .map(|title| title_name(&super::chat::clean(&title)))
+        .filter(|title| !title.is_empty());
+    let phase_name = row
+        .step
+        .as_ref()
+        .map(|step| super::width::clean(&step.label));
+    let phase = phase_name.as_deref().and_then(|label| {
+        label
+            .split_whitespace()
+            .next()
+            .filter(|first| {
+                first.starts_with('P') && first[1..].chars().all(|c| c.is_ascii_digit())
+            })
+            .map(str::to_owned)
+    });
+    let skip = message_skip(row);
+    let open_with = super::live::checked_open(row).map(|(open, _)| {
+        if open.command[0] == super::claude_code::PROGRAM {
+            "Claude"
+        } else {
+            "OpenCode"
+        }
+    });
+    let opencode_run = row.harness != Some(crate::claude_code::HARNESS);
+    value["title"] = json!(title);
+    value["marker"] = json!(mark);
+    value["label"] = json!(label);
+    value["phase"] = json!(phase);
+    value["phaseName"] = json!(phase_name);
+    value["percent"] = json!(super::render::percentage(row).map(|p| p as u64));
+    value["runTime"] = json!(super::render::run_time_cell(row, now));
+    value["inStep"] = json!(super::render::clock_cell(row, now).0);
+    value["canStop"] =
+        json!(row.status == crate::state::RunStatus::Open && row.state != State::Starting);
+    value["canResume"] =
+        json!(row.status == crate::state::RunStatus::Stopped && row.folder.is_some());
+    value["canDelete"] = json!(row.placeholder.is_none());
+    value["canExport"] = json!(export::exportable(row));
+    value["canMessage"] = json!(skip.is_none());
+    value["messageSkip"] = json!(skip);
+    value["openWith"] = json!(open_with);
+    // A session that OpenChamber has used opens there. Another one opens in OpenCode Desktop,
+    // or in OpenChamber when only OpenChamber is installed.
+    let linkable = opencode_run && opencode::plain_id(&row.session.open);
+    let in_openchamber = linkable && apps.openchamber && (used_in_openchamber || !apps.opencode);
+    let in_opencode = linkable && apps.opencode && !in_openchamber;
+    value["openchamber"] = json!(
+        in_openchamber.then(|| format!("openchamber://session/{}?host=local", row.session.open))
+    );
+    value["opencodeApp"] =
+        json!(in_opencode.then(|| format!("opencode://session/{}", row.session.open)));
+    value["branchUrl"] = json!(row.branch_url);
+    value
+}
+
+/// The logo of the repository in `cwd`: `mentimeter`, `none`, or a file in the repository.
+fn logo(cwd: &Path) -> (String, Option<PathBuf>, Option<String>) {
+    let Ok(repo) = crate::git::discover(cwd) else {
+        return ("mentimeter".into(), None, None);
+    };
+    let config = repo.top.join(".adlc").join("config.json");
+    let Some(value) = std::fs::read_to_string(&config)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|config| config["dashboard"]["logo"].as_str().map(str::to_owned))
+    else {
+        return ("mentimeter".into(), None, None);
+    };
+    match value.as_str() {
+        "mentimeter" | "none" => (value, None, None),
+        path => {
+            let file = repo.top.join(path);
+            let good = Path::new(path).is_relative()
+                && !Path::new(path)
+                    .components()
+                    .any(|part| matches!(part, std::path::Component::ParentDir))
+                && matches!(
+                    file.extension().and_then(|ext| ext.to_str()),
+                    Some("svg" | "png" | "webp" | "jpg" | "jpeg")
+                )
+                && std::fs::symlink_metadata(&file)
+                    .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_LOGO);
+            if good {
+                ("custom".into(), Some(file), None)
+            } else {
+                (
+                    "mentimeter".into(),
+                    None,
+                    Some(format!(
+                        "The dashboard.logo file {path} is missing, too big, outside the repository or not an SVG, PNG, WebP or JPEG image, so the default logo shows. Fix dashboard.logo in .adlc/config.json."
+                    )),
+                )
+            }
+        }
+    }
+}
+
+/// The harnesses that can start a new request on this computer, and why one cannot.
+fn harnesses(apps: Apps) -> Value {
+    let server = opencode::server().is_some();
+    let why_server = (!server).then_some("Start OpenCode first: no OpenCode server answers.");
+    json!([
+        {"id": "opencode", "label": "OpenCode", "available": server, "why": why_server},
+        {
+            "id": "openchamber",
+            "label": "OpenChamber",
+            "available": server && apps.openchamber,
+            "why": if !apps.openchamber { Some("OpenChamber is not installed.") } else { why_server },
+        },
+        {
+            "id": "claude",
+            "label": "Claude Code",
+            "available": on_path("claude"),
+            "why": (!on_path("claude")).then_some("Claude Code is not installed."),
+        },
+    ])
+}
+
+fn snapshot_json(
+    view: &super::Dashboard,
+    recent: &[Row],
+    infos: &BTreeMap<String, opencode::Info>,
+    all: bool,
+    cwd: &Path,
+) -> Value {
+    let titles = opencode::titles(infos);
+    let apps = Apps {
+        openchamber: openchamber_installed(),
+        opencode: opencode_app_installed(),
+    };
+    let to_json = |row: &Row| {
+        let used = infos
+            .get(&row.session.open)
+            .and_then(|info| info.openchamber)
+            .unwrap_or(false);
+        run_json(row, &titles, used, view.now, apps)
+    };
+    let runs: Vec<Value> = view.runs.iter().map(to_json).collect();
+    let recent: Vec<Value> = recent.iter().map(to_json).collect();
+    let mut warnings = serde_json::to_value(&view.warnings).unwrap_or(json!([]));
+    let (logo, _, problem) = logo(cwd);
+    if let (Some(problem), Some(list)) = (problem, warnings.as_array_mut()) {
+        list.push(json!({"code": "dashboard-logo", "message": problem, "next": ""}));
+    }
+    json!({
+        "ok": true,
+        "version": view.version,
+        "now": view.now,
+        "all": all,
+        "warnings": warnings,
+        "repos": view
+            .repos
+            .iter()
+            .map(|repo| {
+                let mut value = serde_json::to_value(repo).unwrap_or(Value::Null);
+                value["temporary"] = json!(super::repos::temporary(&repo.common_dir));
+                value
+            })
+            .collect::<Vec<_>>(),
+        "groups": view.groups,
+        "hidden": view.hidden,
+        "runs": runs,
+        "recent": recent,
+        "harnesses": harnesses(apps),
+        "logo": logo,
+        "platform": std::env::consts::OS,
+    })
+}
+
+struct Request {
+    method: String,
+    path: String,
+    query: BTreeMap<String, String>,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                match std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                {
+                    Some(byte) => {
+                        out.push(byte);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            byte => out.push(byte),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut head = Vec::new();
+    loop {
+        let mut line = Vec::new();
+        let read = reader
+            .by_ref()
+            .take(MAX_HEAD as u64)
+            .read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed"));
+        }
+        head.extend_from_slice(&line);
+        if head.len() > MAX_HEAD {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "head too big"));
+        }
+        if line == b"\r\n" || line == b"\n" {
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&head);
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or_default();
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_owned();
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let query = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (percent_decode(key), percent_decode(value))
+        })
+        .collect();
+    let headers: BTreeMap<String, String> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(key, value)| (key.trim().to_ascii_lowercase(), value.trim().to_owned()))
+        .collect();
+    let length: usize = headers
+        .get("content-length")
+        .and_then(|length| length.parse().ok())
+        .unwrap_or(0);
+    if length > MAX_BODY {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "body too big"));
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    Ok(Request {
+        method,
+        path: path.to_owned(),
+        query,
+        headers,
+        body,
+    })
+}
+
+fn respond(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    extra: &[(&str, String)],
+) -> io::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Error",
+    };
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n",
+        body.len()
+    );
+    for (key, value) in extra {
+        head.push_str(&format!("{key}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn respond_json(stream: &mut TcpStream, status: u16, value: &Value) -> io::Result<()> {
+    respond(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        value.to_string().as_bytes(),
+        &[],
+    )
+}
+
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src https://static.mentimeter.com; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+fn asset(shared: &Shared, name: &str, built_in: &'static str) -> Vec<u8> {
+    shared
+        .assets
+        .as_ref()
+        .and_then(|folder| std::fs::read(folder.join(name)).ok())
+        .unwrap_or_else(|| built_in.as_bytes().to_vec())
+}
+
+fn handle(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let request = match read_request(&mut stream) {
+        Ok(request) => request,
+        Err(_) => return Ok(()),
+    };
+    // Only this address may name the server, so a page of another site that points its own
+    // name at 127.0.0.1 cannot read the replies.
+    let allowed_hosts = [
+        format!("127.0.0.1:{}", shared.port),
+        format!("localhost:{}", shared.port),
+    ];
+    if !request
+        .headers
+        .get("host")
+        .is_some_and(|host| allowed_hosts.contains(host))
+    {
+        return respond(&mut stream, 403, "text/plain", b"Unknown host.", &[]);
+    }
+    if request.method == "POST" {
+        let origin_ok = request.headers.get("origin").is_some_and(|origin| {
+            allowed_hosts
+                .iter()
+                .any(|host| origin == &format!("http://{host}"))
+        });
+        if !origin_ok {
+            return respond(&mut stream, 403, "text/plain", b"Unknown origin.", &[]);
+        }
+    }
+    match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/") => {
+            let body = asset(shared, "index.html", INDEX);
+            return respond(
+                &mut stream,
+                200,
+                "text/html; charset=utf-8",
+                &body,
+                &[("Content-Security-Policy", PAGE_POLICY.into())],
+            );
+        }
+        ("GET", "/app.js") => {
+            let body = asset(shared, "app.js", APP_JS);
+            return respond(
+                &mut stream,
+                200,
+                "text/javascript; charset=utf-8",
+                &body,
+                &[],
+            );
+        }
+        ("GET", "/app.css") => {
+            let body = asset(shared, "app.css", APP_CSS);
+            return respond(&mut stream, 200, "text/css; charset=utf-8", &body, &[]);
+        }
+        ("GET", "/logo") => {
+            let (_, file, _) = logo(&shared.options.cwd);
+            return match file.and_then(|file| Some((std::fs::read(&file).ok()?, file))) {
+                Some((bytes, file)) => {
+                    let kind = match file.extension().and_then(|ext| ext.to_str()) {
+                        Some("svg") => "image/svg+xml",
+                        Some("png") => "image/png",
+                        Some("webp") => "image/webp",
+                        _ => "image/jpeg",
+                    };
+                    respond(
+                        &mut stream,
+                        200,
+                        kind,
+                        &bytes,
+                        &[(
+                            "Content-Security-Policy",
+                            "default-src 'none'; style-src 'unsafe-inline'".into(),
+                        )],
+                    )
+                }
+                None => respond(&mut stream, 404, "text/plain", b"No logo.", &[]),
+            };
+        }
+        ("POST", "/api/session") => {
+            let code = serde_json::from_slice::<Value>(&request.body)
+                .ok()
+                .and_then(|body| body["code"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let mut codes = lock(&shared.codes);
+            return match codes.iter().position(|known| same(known, &code)) {
+                Some(index) => {
+                    codes.remove(index);
+                    respond_json(&mut stream, 200, &json!({"token": shared.token}))
+                }
+                None => respond_json(
+                    &mut stream,
+                    403,
+                    &json!({"error": "This link was used already or is old. Type o and Enter in the terminal that runs adlc-next dashboard for a new link."}),
+                ),
+            };
+        }
+        _ => {}
+    }
+    let authorized = request
+        .headers
+        .get("authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|token| same(token, &shared.token));
+    if !authorized {
+        return respond_json(
+            &mut stream,
+            401,
+            &json!({"error": "The page is not signed in. Type o and Enter in the terminal that runs adlc-next dashboard for a new link."}),
+        );
+    }
+    match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/api/snapshot") => {
+            let snapshot = lock(&shared.live).snapshot.clone();
+            respond_json(&mut stream, 200, &snapshot)
+        }
+        ("GET", "/api/events") => events(stream, shared),
+        ("POST", "/api/prefs") => {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            if let Some(all) = body["all"].as_bool() {
+                let mut live = lock(&shared.live);
+                live.all = all;
+                live.refresh = true;
+                shared.changed.notify_all();
+            }
+            respond_json(&mut stream, 200, &json!({"ok": true}))
+        }
+        ("GET", "/api/chat") => {
+            let Some(row) = find(shared, request.query.get("run")) else {
+                return respond_json(&mut stream, 404, &json!({"error": "No such run."}));
+            };
+            let limit = request
+                .query
+                .get("limit")
+                .and_then(|limit| limit.parse().ok())
+                .unwrap_or(20);
+            let cursor = request.query.get("cursor").filter(|c| !c.is_empty());
+            match web_chat::load(&row, cursor.map(String::as_str), limit) {
+                Some(page) => respond_json(&mut stream, 200, &json!(page)),
+                None => respond_json(
+                    &mut stream,
+                    200,
+                    &json!({"messages": [], "older": null, "error": "The chat is not available. For an OpenCode run, check that OpenCode runs."}),
+                ),
+            }
+        }
+        ("GET", "/api/export") => {
+            let Some(row) = find(shared, request.query.get("run")) else {
+                return respond_json(&mut stream, 404, &json!({"error": "No such run."}));
+            };
+            match export::content(&row) {
+                Ok(value) => {
+                    let name = export::file_name(
+                        row.session.title.as_deref(),
+                        &row.run,
+                        &export::stamp_now(),
+                    );
+                    let body = serde_json::to_vec_pretty(&value).unwrap_or_default();
+                    respond(
+                        &mut stream,
+                        200,
+                        "application/json; charset=utf-8",
+                        &body,
+                        &[(
+                            "Content-Disposition",
+                            format!("attachment; filename=\"{name}\""),
+                        )],
+                    )
+                }
+                Err(error) => respond_json(&mut stream, 400, &json!({"error": error})),
+            }
+        }
+        ("POST", "/api/action") => {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            let (ok, message, open) = if body["action"] == "new" {
+                new_request(shared, &body)
+            } else {
+                let (ok, message) = action(shared, &body);
+                (ok, message, None)
+            };
+            refresh_soon(shared);
+            respond_json(
+                &mut stream,
+                200,
+                &json!({"ok": ok, "message": message, "open": open}),
+            )
+        }
+        _ => respond_json(&mut stream, 404, &json!({"error": "Not found."})),
+    }
+}
+
+fn find(shared: &Shared, run: Option<&String>) -> Option<Row> {
+    let run = run?;
+    lock(&shared.live)
+        .rows
+        .iter()
+        .find(|row| &row.run == run)
+        .cloned()
+}
+
+fn events(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
+    stream.set_read_timeout(None)?;
+    stream.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+    )?;
+    let mut seen = 0;
+    loop {
+        let live = lock(&shared.live);
+        let (live, timeout) = shared
+            .changed
+            .wait_timeout_while(live, Duration::from_secs(15), |live| live.version == seen)
+            .unwrap_or_else(|error| error.into_inner());
+        if timeout.timed_out() && live.version == seen {
+            drop(live);
+            stream.write_all(b": ping\n\n")?;
+            stream.flush()?;
+            continue;
+        }
+        seen = live.version;
+        let data = live.snapshot.to_string();
+        drop(live);
+        stream.write_all(format!("event: snapshot\ndata: {data}\n\n").as_bytes())?;
+        stream.flush()?;
+    }
+}
+
+fn rows_of(shared: &Shared, body: &Value) -> Vec<Row> {
+    let wanted: Vec<&str> = body["runs"]
+        .as_array()
+        .map(|runs| runs.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    lock(&shared.live)
+        .rows
+        .iter()
+        .filter(|row| wanted.contains(&row.run.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Run one action that the owner clicked. Returns whether it worked and the result line.
+fn action(shared: &Shared, body: &Value) -> (bool, String) {
+    let eval = shared.options.eval.as_ref();
+    let rows = rows_of(shared, body);
+    let text = body["text"].as_str().unwrap_or_default().trim().to_owned();
+    match body["action"].as_str().unwrap_or_default() {
+        "stop" => {
+            let rows: Vec<Row> = rows
+                .into_iter()
+                .filter(|row| {
+                    row.status == crate::state::RunStatus::Open && row.state != State::Starting
+                })
+                .collect();
+            if rows.is_empty() {
+                return (false, "No open run to stop.".into());
+            }
+            (true, actions::stop_all(&rows, eval))
+        }
+        "delete" => {
+            let rows: Vec<Row> = rows
+                .into_iter()
+                .filter(|row| row.placeholder.is_none())
+                .collect();
+            if rows.is_empty() {
+                return (false, "No saved run to delete.".into());
+            }
+            // The page numbers runs again after a delete, so the result names no numbers.
+            let (deleted, failed) = actions::delete_each(&rows, eval);
+            let mut message = match deleted.len() {
+                0 => "Deleted nothing.".to_owned(),
+                1 => "Deleted 1 run.".to_owned(),
+                n => format!("Deleted {n} runs."),
+            };
+            if let Some((row, error)) = failed.first() {
+                let name = row.branch.as_deref().unwrap_or(&row.run);
+                message.push_str(&format!(" Not deleted: {name}: {error}"));
+            }
+            (failed.is_empty(), message)
+        }
+        "message" => {
+            if text.is_empty() {
+                return (false, "Type a message first.".into());
+            }
+            let (rows, skipped): (Vec<Row>, Vec<Row>) = rows
+                .into_iter()
+                .partition(|row| message_skip(row).is_none());
+            let skipped: Vec<String> = skipped.iter().filter_map(message_skip).collect();
+            if rows.is_empty() {
+                return (
+                    false,
+                    format!("No message to send: {}.", skipped.join(", ")),
+                );
+            }
+            (true, actions::message_all(&rows, &text, &skipped))
+        }
+        "resume" => match rows.as_slice() {
+            [row] if row.status == crate::state::RunStatus::Stopped => {
+                match actions::resume_confirmed(row) {
+                    Ok(()) => (true, format!("Resumed run #{}.", row.n)),
+                    Err(error) => (false, error),
+                }
+            }
+            _ => (false, "Choose one stopped run to resume.".into()),
+        },
+        "open" => match rows.as_slice() {
+            [row] => match open_terminal(row) {
+                Ok(message) => (true, message),
+                Err(error) => (false, error),
+            },
+            _ => (false, "Choose one run to open.".into()),
+        },
+        _ => (false, "Unknown action.".into()),
+    }
+}
+
+/// The most characters that a `claude-cli://open` link can type into Claude Code.
+const CLAUDE_PROMPT_MOST: usize = 5000;
+
+/// Percent-encode `text` for a URL query value.
+fn query_value(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// Start a new request in the harness that the owner chose. Returns whether it worked, the
+/// result line and a link that opens the new session in its app.
+///
+/// - `opencode` and `openchamber`: the OpenCode server starts a session in the repository's main
+///   checkout and runs `/adlc-next <text>` in it. The link opens that session in OpenCode
+///   Desktop or OpenChamber.
+/// - `claude`: Claude Code has no server, so the link opens Claude Code in a terminal, in the
+///   main checkout, with `/adlc-next <text>` typed. The owner presses Enter there.
+fn new_request(shared: &Shared, body: &Value) -> (bool, String, Option<String>) {
+    let text = body["text"].as_str().unwrap_or_default().trim().to_owned();
+    if text.is_empty() {
+        return (false, "Type the request first.".into(), None);
+    }
+    let Some(common) = body["repo"].as_str().map(PathBuf::from) else {
+        return (false, "Choose a repository first.".into(), None);
+    };
+    let known = lock(&shared.live).snapshot["repos"]
+        .as_array()
+        .is_some_and(|repos| {
+            repos
+                .iter()
+                .any(|repo| repo["commonDir"].as_str() == common.to_str())
+        });
+    if !known {
+        return (
+            false,
+            "That repository is not on the dashboard.".into(),
+            None,
+        );
+    }
+    match body["harness"].as_str().unwrap_or("opencode") {
+        "claude" => {
+            let folder = match actions::fresh_main_checkout(&common) {
+                Ok(folder) => folder,
+                Err(error) => return (false, error, None),
+            };
+            let prompt = format!("/adlc-next {text}");
+            if prompt.chars().count() > CLAUDE_PROMPT_MOST {
+                return (
+                    false,
+                    format!(
+                        "The request is too long for a Claude Code link: it takes at most {CLAUDE_PROMPT_MOST} characters. Shorten it, or start it in OpenCode."
+                    ),
+                    None,
+                );
+            }
+            let link = format!(
+                "claude-cli://open?cwd={}&q={}",
+                query_value(&folder.to_string_lossy()),
+                query_value(&prompt)
+            );
+            (
+                true,
+                "Opening Claude Code in a terminal with your request typed. Press Enter there to start it.".into(),
+                Some(link),
+            )
+        }
+        harness => match actions::start_request(&common, &text) {
+            Ok((id, _)) => {
+                let (app, link) = if harness == "openchamber" {
+                    (
+                        "OpenChamber",
+                        Some(format!("openchamber://session/{id}?host=local")),
+                    )
+                } else {
+                    (
+                        "OpenCode",
+                        opencode_app_installed().then(|| format!("opencode://session/{id}")),
+                    )
+                };
+                (
+                    true,
+                    format!(
+                        "Started the request in a new session. Open it in {app} to follow it; the run shows here once ADLC saves it."
+                    ),
+                    link,
+                )
+            }
+            Err(error) => (
+                false,
+                format!("Could not start the request: {error}."),
+                None,
+            ),
+        },
+    }
+}
+
+/// Whether `program` is on the `PATH`.
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
+    })
+}
+
+fn applescript_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Open a terminal window that runs the session's fixed open command in the run's folder.
+fn open_terminal(row: &Row) -> Result<String, String> {
+    let command = super::live::open_command(row).ok_or_else(|| {
+        format!(
+            "Run #{} has no session that this computer can open. Check the run's session and worktree.",
+            row.n
+        )
+    })?;
+    let tool = if row.harness == Some(crate::claude_code::HARNESS) {
+        "Claude Code"
+    } else {
+        "OpenCode"
+    };
+    let status = if cfg!(target_os = "macos") {
+        let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+        let iterm = program == "iTerm.app"
+            || (program != "Apple_Terminal" && Path::new("/Applications/iTerm.app").exists());
+        let script = if iterm {
+            format!(
+                "tell application \"iTerm\"\nactivate\nset newWindow to (create window with default profile)\ntell current session of newWindow to write text {}\nend tell",
+                applescript_string(&command)
+            )
+        } else {
+            format!(
+                "tell application \"Terminal\"\nactivate\ndo script {}\nend tell",
+                applescript_string(&command)
+            )
+        };
+        std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(script)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    } else if cfg!(windows) {
+        return Err(format!(
+            "Opening a terminal is not available on Windows yet. Run this in a terminal: {command}"
+        ));
+    } else {
+        std::process::Command::new("x-terminal-emulator")
+            .args(["-e", "sh", "-c"])
+            .arg(&command)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| std::process::ExitStatus::default())
+    };
+    match status {
+        Ok(status) if status.success() => Ok(format!("Opened run #{} in {tool}.", row.n)),
+        _ => Err(format!(
+            "Could not open a terminal. Run this in a terminal: {command}"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secrets_compare_in_full() {
+        assert!(same("abc", "abc"));
+        assert!(!same("abc", "abd"));
+        assert!(!same("abc", "abcd"));
+        assert_eq!(percent_decode("a%2Fb+c"), "a/b c");
+        assert_eq!(percent_decode("100%"), "100%");
+    }
+}

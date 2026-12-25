@@ -13077,8 +13077,10 @@ acted on. An `n` answer keeps it.
   as the owner's message. The line names where it went, the skipped runs and the first failure.
 - **New request.** `n` asks `🆕 New request in <repo>: /adlc-next <text>`. The command prefix is part of the prompt and
   is dimmed on a capable terminal, so the owner does not type it. On Enter, the live view starts a new OpenCode session
-  in the repository's main checkout and runs `/adlc-next <text>` in it. Escape starts nothing. Until ADLC saves the
-  run, a placeholder row shows the request:
+  in the repository's main checkout and runs `/adlc-next <text>` in it. When the main checkout is on origin's default
+  branch and clean, it first fetches origin's default branch and fast-forwards main to it. If that cannot happen, the
+  session starts in the main checkout as it is. Escape starts nothing. Until ADLC saves the run, a placeholder row
+  shows the request:
   - Its Phase shows `sending…`, then `waiting for ADLC…` once the session exists. It has no number, so the numbers of
     saved runs do not change.
   - It leaves when a run's session is the new session or one of its parents or children.
@@ -31897,7 +31899,10 @@ only the `repos` key. The core finds it at the first path that applies:
 Relative paths resolve against the current directory when the core reads the environment. This happens before the
 core constructs the engine.
 
-After it persists a successful `start`, the core adds the canonical shared git folder of the repository:
+After it persists a successful `start`, the core adds the canonical shared git folder of the repository. The personal
+list, the file in the state folder of the table above, leaves out a repository in a temporary folder. Temporary
+folders are `/tmp`, `/private/tmp`, `/var/folders`, `/private/var/folders` and the system temporary folder. Such
+repositories belong to tests and evals, not to the owner's work. Any other list keeps every repository.
 
 1. Lock `<path>.lock`. Append `.lock` to the full configured list path. Do not replace an extension.
 2. Read the list.
@@ -31911,7 +31916,8 @@ After the last attempt, the core skips registration. So a busy list cannot block
 
 Dashboard collection only reads the list. It:
 
-- adds the current repository in memory;
+- skips entries of the personal list in a temporary folder;
+- adds the current repository in memory, even in a temporary folder;
 - deduplicates linked worktrees;
 - keeps missing entries with `found:false` and skips their runs.
 

@@ -248,15 +248,21 @@ pub const VERBS: &[Verb] = &[
         name: "dashboard",
         aliases: &["dash"],
         flags: &[
+            flag("--web"),
+            flag("--cli"),
             flag("--once"),
             flag("--json"),
             flag("--all"),
             flag("--ascii"),
+            valued("--port", Values::Free),
+            flag("--no-open"),
             valued("--open", Values::DashboardRows),
         ],
         args: &[],
-        help: "  dashboard | dash [--once] [--json] [--all] [--ascii] [--open N]
-                          show a live dashboard or a run table",
+        help: "  dashboard | dash [--web | --cli | --once | --json] [--all] [--ascii]
+                   [--port N] [--no-open] [--open N]
+                          open the web dashboard in your browser; --cli shows the
+                          live terminal view, --once a table",
     },
     Verb {
         name: "runs",

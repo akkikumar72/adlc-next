@@ -1,4 +1,5 @@
 //! Read-only snapshots of local runs across registered repositories.
+pub mod actions;
 pub mod chat;
 pub mod claude_code;
 pub mod derive;
@@ -10,6 +11,8 @@ pub mod render;
 pub mod repos;
 pub mod starting;
 pub mod view;
+pub mod web;
+pub mod web_chat;
 pub mod width;
 
 #[cfg(test)]
@@ -371,6 +374,10 @@ pub fn collect(cwd: &Path, list: Option<&Path>, all: bool, now: u64) -> Result<D
             vec![]
         }),
     };
+    if let Some(list) = list {
+        paths.retain(|path| repos::kept(path, list));
+    }
+    // The current repository always shows, even in a temporary folder.
     if let Ok(repo) = crate::git::discover(cwd) {
         paths.push(repo.common_dir);
     }

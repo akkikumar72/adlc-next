@@ -15,6 +15,10 @@ const MAX_SESSIONS: usize = 64;
 const MAX_REPLY: u64 = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 const TOTAL_BUDGET: Duration = Duration::from_millis(1500);
+/// The wait for one reply of a page that the owner reads in the web view.
+const PATIENT_TIMEOUT: Duration = Duration::from_secs(8);
+/// The biggest reply of a page that the owner reads in the web view.
+const PATIENT_MAX_REPLY: u64 = 32 * 1024 * 1024;
 
 /// Whether `id` is safe in a URL path.
 pub fn plain_id(id: &str) -> bool {
@@ -62,11 +66,17 @@ pub struct Info {
     pub title: Option<String>,
     pub gone: Option<bool>,
     pub busy: Option<bool>,
+    /// Whether OpenChamber has used the session: it keeps its own notes in the session's
+    /// `metadata.openchamber`.
+    pub openchamber: Option<bool>,
 }
 
 impl Info {
     fn is_empty(&self) -> bool {
-        self.title.is_none() && self.gone.is_none() && self.busy.is_none()
+        self.title.is_none()
+            && self.gone.is_none()
+            && self.busy.is_none()
+            && self.openchamber.is_none()
     }
 }
 
@@ -298,6 +308,10 @@ pub fn server() -> Option<Server> {
 pub struct Server {
     registration: Registration,
     deadline: Instant,
+    /// The longest wait for one reply.
+    timeout: Duration,
+    /// The biggest reply that is read.
+    max_reply: u64,
 }
 
 impl Server {
@@ -312,6 +326,8 @@ impl Server {
         let mut server = Self {
             registration,
             deadline: Instant::now() + TOTAL_BUDGET,
+            timeout: REQUEST_TIMEOUT,
+            max_reply: MAX_REPLY,
         };
         // The first probe carries no password: the port may now belong to another program.
         let password = server.registration.password.take();
@@ -355,6 +371,7 @@ impl Server {
                 .filter(|title| !title.is_empty()),
             gone: Some(false),
             busy: None,
+            openchamber: data["metadata"]["openchamber"].is_object().then_some(true),
         })
     }
 
@@ -456,6 +473,26 @@ impl Server {
         self.deadline = Instant::now() + TOTAL_BUDGET;
     }
 
+    /// Wait longer and read bigger replies, for a page that the owner is reading: a page of
+    /// messages can hold long tool output.
+    pub fn patient(&mut self) {
+        self.timeout = PATIENT_TIMEOUT;
+        self.max_reply = PATIENT_MAX_REPLY;
+        self.deadline = Instant::now() + PATIENT_TIMEOUT * 2;
+    }
+
+    /// One page of the messages of session `id`, newest first, from `cursor` when given.
+    pub fn messages_page(&self, id: &str, limit: usize, cursor: Option<&str>) -> Option<Value> {
+        if !plain_id(id) {
+            return None;
+        }
+        let mut path = format!("/api/session/{id}/message?limit={limit}&order=desc");
+        if let Some(cursor) = cursor {
+            path.push_str(&format!("&cursor={}", query_value(cursor)));
+        }
+        self.get_ok(&path)
+    }
+
     /// The status of each session that the server lists, keyed by session id.
     fn statuses(&self) -> Option<Value> {
         self.get_ok("/session/status")
@@ -477,7 +514,7 @@ impl Server {
         let limit = self
             .deadline
             .checked_duration_since(Instant::now())?
-            .min(REQUEST_TIMEOUT);
+            .min(self.timeout);
         if limit.is_zero() {
             return None;
         }
@@ -511,7 +548,7 @@ impl Server {
         let read = child
             .stdout
             .take()?
-            .take(MAX_REPLY + 1)
+            .take(self.max_reply + 1)
             .read_to_end(&mut out);
         let _ = child.kill();
         let _ = child.wait();
@@ -519,7 +556,7 @@ impl Server {
         let text = String::from_utf8(out).ok()?;
         let (body, status) = text.rsplit_once('\n')?;
         let status: u16 = status.parse().ok()?;
-        if text.len() as u64 > MAX_REPLY {
+        if text.len() as u64 > self.max_reply {
             return None;
         }
         Some((status, serde_json::from_str(body).ok()?))
